@@ -14,7 +14,7 @@ import '../services/reports_service.dart';
 import '../services/search_service.dart';
 import '../services/voice_service.dart';
 import '../utils/format.dart';
-import '../utils/geo.dart' show LatLng, haversine;
+import '../utils/geo.dart' show LatLng, bearing, haversine;
 import '../utils/marker_icons.dart';
 import '../widgets/nav_widgets.dart';
 import '../widgets/sheets.dart';
@@ -175,6 +175,7 @@ class _MapScreenState extends State<MapScreen> {
       }
       _checkReportsAhead(prog);
     }
+    if (!first) _followCamera();
     if (mounted) setState(() {});
   }
 
@@ -604,24 +605,77 @@ class _MapScreenState extends State<MapScreen> {
   // ---------------------------------------------------------------------------
   // Camera
 
+  double _camBearing = 0;
+  LatLng? _lastCamPoint;
+  LatLng? _lastSnapped;
+
+  /// Puts the camera back on the driver.
   void _recenter() {
+    final pos = _pos;
+    if (_mode == _Mode.navigating) {
+      // Camera is driven manually on every GPS fix (see _followCamera).
+      setState(() {
+        _following = true;
+        _viewport = const IdleViewportState();
+      });
+      _followCamera(force: true);
+      return;
+    }
+    if (pos == null) return;
     setStateWithViewportAnimation(() {
       _following = true;
-      if (_mode == _Mode.navigating) {
-        _viewport = FollowPuckViewportState(
-          zoom: 16.5,
-          bearing: const FollowPuckViewportStateBearingCourse(),
-          pitch: 50,
-          padding: MbxEdgeInsets(top: 260, left: 0, bottom: 0, right: 0),
-        );
-      } else {
-        _viewport = FollowPuckViewportState(
-          zoom: 15,
-          bearing: const FollowPuckViewportStateBearingConstant(0),
-          pitch: 0,
-        );
-      }
+      _viewport = CameraViewportState(
+        center: Point(coordinates: Position(pos.longitude, pos.latitude)),
+        zoom: 15,
+        bearing: 0,
+        pitch: 0,
+      );
     });
+    _lastCamPoint = LatLng(pos.latitude, pos.longitude);
+  }
+
+  /// Moves the camera with the driver, Waze-style: tilted, rotated to the
+  /// direction of travel while navigating; north-up while browsing.
+  void _followCamera({bool force = false}) {
+    final map = _map;
+    final pos = _pos;
+    if (map == null || pos == null || !_following) return;
+    if (_mode == _Mode.preview) return;
+
+    if (_mode == _Mode.navigating) {
+      final at = _progress?.snapped ?? LatLng(pos.latitude, pos.longitude);
+      final prev = _lastSnapped;
+      if (pos.speed > 2 && pos.heading >= 0) {
+        _camBearing = pos.heading;
+      } else if (prev != null && haversine(prev, at) > 4) {
+        _camBearing = bearing(prev, at);
+      }
+      _lastSnapped = at;
+      map
+          .easeTo(
+            CameraOptions(
+              center: Point(coordinates: Position(at.lng, at.lat)),
+              zoom: 16.5,
+              bearing: _camBearing,
+              pitch: 50,
+            ),
+            MapAnimationOptions(duration: force ? 600 : 950),
+          )
+          .catchError((Object e) => debugPrint('camera: $e'));
+      return;
+    }
+
+    // Browsing: only pan when we moved a bit; keep the user's zoom.
+    final here = LatLng(pos.latitude, pos.longitude);
+    final last = _lastCamPoint;
+    if (!force && last != null && haversine(last, here) < 15) return;
+    _lastCamPoint = here;
+    map
+        .easeTo(
+          CameraOptions(center: Point(coordinates: Position(here.lng, here.lat))),
+          MapAnimationOptions(duration: 800),
+        )
+        .catchError((Object e) => debugPrint('camera: $e'));
   }
 
   void _toast(String msg) {

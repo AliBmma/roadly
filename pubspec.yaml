@@ -1,5 +1,5 @@
-name: roadly
-description: "Roadly - community-powered turn-by-turn navigation (Waze-style) built with Flutter + Mapbox."
+name: taiz
+description: "Taiz - community-powered turn-by-turn navigation (Waze-style) built with Flutter + Mapbox."
 publish_to: 'none'
 version: 1.0.0+1
 

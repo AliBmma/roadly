@@ -1,4 +1,4 @@
--- Roadly community reports. Run this once in Supabase: SQL Editor -> New query -> Run.
+-- Taiz community reports. Run this once in Supabase: SQL Editor -> New query -> Run.
 
 create table if not exists public.reports (
   id          uuid primary key default gen_random_uuid(),

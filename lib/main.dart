@@ -17,16 +17,16 @@ Future<void> main() async {
       anonKey: AppConfig.supabaseAnonKey,
     );
   }
-  runApp(const RoadlyApp());
+  runApp(const TaizApp());
 }
 
-class RoadlyApp extends StatelessWidget {
-  const RoadlyApp({super.key});
+class TaizApp extends StatelessWidget {
+  const TaizApp({super.key});
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Roadly',
+      title: 'Taiz',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         colorSchemeSeed: kBrand,
