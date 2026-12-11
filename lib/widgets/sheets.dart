@@ -45,10 +45,10 @@ class _SearchPageState extends State<SearchPage> {
       if (!mounted || _controller.text != q) return;
       setState(() {
         _results = r;
-        _error = r.isEmpty ? 'No results' : null;
+        _error = r.isEmpty ? 'لا توجد نتائج' : null;
       });
     } catch (e) {
-      if (mounted) setState(() => _error = 'Search failed. Check your connection.');
+      if (mounted) setState(() => _error = 'تعذّر البحث. تحقق من الاتصال.');
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -65,7 +65,9 @@ class _SearchPageState extends State<SearchPage> {
   Widget build(BuildContext context) {
     final showRecent = _controller.text.trim().isEmpty;
     final items = showRecent ? widget.recent : _results;
-    return Scaffold(
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Scaffold(
       appBar: AppBar(
         titleSpacing: 0,
         title: TextField(
@@ -75,7 +77,7 @@ class _SearchPageState extends State<SearchPage> {
           onChanged: _onChanged,
           onSubmitted: _run,
           decoration: const InputDecoration(
-            hintText: 'Where to?',
+            hintText: 'إلى أين؟ ابحث عن مكان أو شارع',
             border: InputBorder.none,
           ),
           style: const TextStyle(fontSize: 18),
@@ -105,7 +107,9 @@ class _SearchPageState extends State<SearchPage> {
               itemBuilder: (context, i) {
                 final p = items[i];
                 return ListTile(
-                  leading: Icon(showRecent ? Icons.history : Icons.place),
+                  leading: Icon(showRecent
+                      ? Icons.history
+                      : (p.source == 'osm-local' ? Icons.location_city : Icons.place)),
                   title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis),
                   subtitle: p.address.isEmpty
                       ? null
@@ -118,6 +122,7 @@ class _SearchPageState extends State<SearchPage> {
                 );
               },
             ),
+      ),
     );
   }
 }

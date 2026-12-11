@@ -33,6 +33,9 @@ jobs:
           fi
           python3 tool/patch_android.py
 
+      - name: Download Baghdad places from OpenStreetMap
+        run: python3 tool/fetch_baghdad_places.py
+
       - name: Install packages
         run: flutter pub get
 

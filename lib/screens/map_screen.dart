@@ -10,6 +10,7 @@ import '../models/nav_route.dart';
 import '../models/report.dart';
 import '../services/car_bridge.dart';
 import '../services/directions_service.dart';
+import '../services/local_places.dart';
 import '../services/navigation_engine.dart';
 import '../services/reports_service.dart';
 import '../services/search_service.dart';
@@ -94,6 +95,7 @@ class _MapScreenState extends State<MapScreen> {
       if (_mode == _Mode.navigating) _stopNavigation();
     };
     CarBridge.init();
+    LocalPlaces.load(); // offline Baghdad places, loaded in the background
     _reports.addListener(_drawReports);
     _reports.start();
     _startLocation();
@@ -888,10 +890,11 @@ class _MapScreenState extends State<MapScreen> {
         child: const Padding(
           padding: EdgeInsets.symmetric(horizontal: 18, vertical: 16),
           child: Row(
+            textDirection: TextDirection.rtl,
             children: [
               Icon(Icons.search, color: Colors.black54),
               SizedBox(width: 12),
-              Text('Where to?',
+              Text('إلى أين؟',
                   style: TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.w600,
