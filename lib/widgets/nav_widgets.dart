@@ -166,6 +166,7 @@ class EtaBar extends StatelessWidget {
               ),
               Expanded(
                 child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(formatClock(arrival),
                         style: const TextStyle(
