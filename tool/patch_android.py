@@ -4,6 +4,7 @@ location + internet permissions, the text-to-speech query, app name and
 minSdk 24. Safe to run more than once."""
 import pathlib
 import re
+import shutil
 import sys
 
 root = pathlib.Path(__file__).resolve().parent.parent
@@ -30,7 +31,35 @@ if "TTS_SERVICE" not in m:
         m = m.replace("</manifest>", "    <queries>\n        " + tts + "\n    </queries>\n</manifest>", 1)
 
 m = re.sub(r'android:label="[^"]*"', 'android:label="Taiz"', m, count=1)
+
+# --- Android Auto -----------------------------------------------------------
+car_perm = "androidx.car.app.NAVIGATION_TEMPLATES"
+if car_perm not in m:
+    m = m.replace("<application", f'<uses-permission android:name="{car_perm}"/>\n    <application', 1)
+if "TaizCarAppService" not in m:
+    car_app = """
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+        <meta-data
+            android:name="androidx.car.app.minCarApiLevel"
+            android:value="1" />
+        <service
+            android:name="com.aicelliq.taiz.car.TaizCarAppService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="androidx.car.app.CarAppService" />
+                <category android:name="androidx.car.app.category.NAVIGATION" />
+            </intent-filter>
+        </service>
+    </application>"""
+    m = m.replace("</application>", car_app, 1)
 manifest.write_text(m)
+
+# Native Kotlin code + resources for the car screen.
+overlay = root / "android_overlay"
+if overlay.exists():
+    shutil.copytree(overlay, root / "android", dirs_exist_ok=True)
 
 for name in ("build.gradle.kts", "build.gradle"):
     g = root / "android/app" / name
@@ -39,6 +68,21 @@ for name in ("build.gradle.kts", "build.gradle"):
     t = g.read_text()
     t = re.sub(r"minSdk\s*=\s*flutter\.minSdkVersion", "minSdk = 24", t)
     t = re.sub(r"minSdkVersion\s+flutter\.minSdkVersion", "minSdkVersion 24", t)
+    if name.endswith(".kts") and "maps-androidauto" not in t:
+        # Mapbox token as a resource, so the car map works even before the
+        # Flutter UI has started.
+        t = t.replace(
+            "defaultConfig {",
+            'defaultConfig {\n        resValue("string", "mapbox_access_token", System.getenv("MAPBOX_TOKEN") ?: "")',
+            1,
+        )
+        t = t.replace("android {", "android {\n    buildFeatures {\n        resValues = true\n    }", 1)
+        t += """
+dependencies {
+    implementation("androidx.car.app:app:1.4.0")
+    implementation("com.mapbox.extension:maps-androidauto:11.31.3")
+}
+"""
     g.write_text(t)
 
 print("Android project patched for Taiz")

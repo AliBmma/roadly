@@ -8,6 +8,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import '../config.dart';
 import '../models/nav_route.dart';
 import '../models/report.dart';
+import '../services/car_bridge.dart';
 import '../services/directions_service.dart';
 import '../services/navigation_engine.dart';
 import '../services/reports_service.dart';
@@ -89,6 +90,10 @@ class _MapScreenState extends State<MapScreen> {
       zoom: 12,
     );
     _voice.init();
+    CarBridge.onStopFromCar = () {
+      if (_mode == _Mode.navigating) _stopNavigation();
+    };
+    CarBridge.init();
     _reports.addListener(_drawReports);
     _reports.start();
     _startLocation();
@@ -176,7 +181,36 @@ class _MapScreenState extends State<MapScreen> {
       _checkReportsAhead(prog);
     }
     if (!first) _followCamera();
+    _sendToCar();
     if (mounted) setState(() {});
+  }
+
+  /// Mirrors the trip on Android Auto.
+  void _sendToCar() {
+    final p = _pos;
+    if (p == null) return;
+    final engine = _engine;
+    final prog = _progress;
+    if (_mode != _Mode.navigating || engine == null || prog == null) {
+      CarBridge.update(active: false, lat: p.latitude, lng: p.longitude);
+      return;
+    }
+    final steps = engine.route.steps;
+    final step = steps.isEmpty
+        ? null
+        : steps[prog.stepIndex.clamp(0, steps.length - 1).toInt()];
+    CarBridge.update(
+      active: true,
+      lat: prog.snapped.lat,
+      lng: prog.snapped.lng,
+      bearing: _camBearing,
+      instruction: prog.banner?.text ?? step?.instruction ?? '',
+      distanceToTurn: prog.distanceToManeuver,
+      maneuverType: prog.banner?.type ?? step?.maneuverType ?? '',
+      modifier: prog.banner?.modifier ?? step?.maneuverModifier ?? '',
+      distanceLeft: prog.distanceRemaining,
+      secondsLeft: prog.durationRemaining,
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -437,6 +471,7 @@ class _MapScreenState extends State<MapScreen> {
     _routes = [route];
     _selected = 0;
     _engine = NavigationEngine(route, onSpeak: _voice.speak);
+    CarBridge.route(route.coordinates);
     _alerted.clear();
     _alertReport = null;
     _lastDrawnStep = -1;
@@ -458,6 +493,7 @@ class _MapScreenState extends State<MapScreen> {
     _progress = null;
     WakelockPlus.disable();
     _voice.stop();
+    CarBridge.stop();
     setState(() {
       _mode = _Mode.browse;
       _routes = [];
@@ -522,6 +558,7 @@ class _MapScreenState extends State<MapScreen> {
         _voice.speak('Rerouting');
       }
       engine.replaceRoute(best);
+      CarBridge.route(best.coordinates);
       _routes = [best];
       _selected = 0;
       _lastDrawnStep = -1;
