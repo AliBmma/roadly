@@ -5,6 +5,9 @@ on:
     branches: [main, master]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -48,3 +51,11 @@ jobs:
         with:
           name: taiz-apk
           path: build/app/outputs/flutter-apk/app-release.apk
+
+      - name: Publish APK as a direct download
+        run: |
+          cp build/app/outputs/flutter-apk/app-release.apk taiz.apk
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest taiz.apk --title "Taiz (latest build)" --notes "Built from ${GITHUB_SHA::7}" --latest
+        env:
+          GH_TOKEN: ${{ github.token }}
