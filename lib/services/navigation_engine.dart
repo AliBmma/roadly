@@ -1,0 +1,210 @@
+import 'dart:math' as math;
+
+import '../config.dart';
+import '../models/nav_route.dart';
+import '../utils/geo.dart';
+
+/// Snapshot of where the driver is along the active route.
+class NavProgress {
+  final LatLng snapped;
+  final double distanceFromRoute;
+  final double distanceAlong;
+  final double distanceRemaining;
+  final double durationRemaining;
+  final int stepIndex;
+  final double distanceToManeuver;
+  final BannerInstruction? banner;
+  final NavStep? nextStep;
+  final double? speedLimitKmh;
+  final bool offRoute;
+  final bool arrived;
+
+  const NavProgress({
+    required this.snapped,
+    required this.distanceFromRoute,
+    required this.distanceAlong,
+    required this.distanceRemaining,
+    required this.durationRemaining,
+    required this.stepIndex,
+    required this.distanceToManeuver,
+    required this.banner,
+    required this.nextStep,
+    required this.speedLimitKmh,
+    required this.offRoute,
+    required this.arrived,
+  });
+}
+
+/// Pure-Dart route follower: map-matches GPS fixes onto the route,
+/// tracks the current step, fires voice prompts, and detects
+/// off-route / arrival. Has no Flutter or SDK dependencies so it is easy
+/// to test.
+class NavigationEngine {
+  NavRoute route;
+  int _segment = 0;
+  int _offRouteHits = 0;
+  final Set<String> _spoken = {};
+
+  /// Called with text to speak.
+  final void Function(String text) onSpeak;
+
+  NavigationEngine(this.route, {required this.onSpeak});
+
+  void replaceRoute(NavRoute r) {
+    route = r;
+    _segment = 0;
+    _offRouteHits = 0;
+    _spoken.clear();
+  }
+
+  NavProgress update(LatLng position, {double accuracy = 10}) {
+    final coords = route.coordinates;
+    if (coords.length < 2) {
+      return NavProgress(
+        snapped: position,
+        distanceFromRoute: 0,
+        distanceAlong: 0,
+        distanceRemaining: 0,
+        durationRemaining: 0,
+        stepIndex: 0,
+        distanceToManeuver: 0,
+        banner: null,
+        nextStep: null,
+        speedLimitKmh: null,
+        offRoute: false,
+        arrived: true,
+      );
+    }
+
+    // 1. Map-match: search a window around the last known segment.
+    final from = math.max(0, _segment - 3);
+    final to = math.min(coords.length - 2, _segment + 80);
+    var bestSeg = _segment;
+    SegmentProjection? best;
+    for (var i = from; i <= to; i++) {
+      final p = projectOnSegment(position, coords[i], coords[i + 1]);
+      if (best == null || p.distance < best.distance) {
+        best = p;
+        bestSeg = i;
+      }
+    }
+    // If we are far from the window (e.g. GPS jump at start), search all.
+    if (best == null || best.distance > 150) {
+      for (var i = 0; i < coords.length - 1; i++) {
+        final p = projectOnSegment(position, coords[i], coords[i + 1]);
+        if (best == null || p.distance < best.distance) {
+          best = p;
+          bestSeg = i;
+        }
+      }
+    }
+    final proj = best!;
+    _segment = bestSeg;
+
+    final segLen = route.cumulative[bestSeg + 1] - route.cumulative[bestSeg];
+    final along = route.cumulative[bestSeg] + segLen * proj.t;
+    final total = route.geometryLength;
+    final remaining = math.max(0.0, total - along);
+
+    // 2. Off-route detection (needs a few consecutive bad fixes).
+    final threshold = math.max(AppConfig.offRouteMeters, accuracy * 1.5);
+    if (proj.distance > threshold) {
+      _offRouteHits++;
+    } else {
+      _offRouteHits = 0;
+    }
+    final offRoute = _offRouteHits >= 3;
+
+    // 3. Current step = last step whose start is behind us.
+    final steps = route.steps;
+    var stepIdx = 0;
+    for (var i = 0; i < steps.length; i++) {
+      if (route.cumulative[steps[i].startIndex] <= along + 1) {
+        stepIdx = i;
+      } else {
+        break;
+      }
+    }
+    final stepEnd = stepIdx + 1 < steps.length
+        ? route.cumulative[steps[stepIdx + 1].startIndex]
+        : total;
+    final distToManeuver = math.max(0.0, stepEnd - along);
+
+    // 4. Banner: the one whose trigger distance we've passed.
+    BannerInstruction? banner;
+    if (steps.isNotEmpty) {
+      for (final b in steps[stepIdx].banners) {
+        if (distToManeuver <= b.distanceAlongGeometry + 1 || banner == null) {
+          banner = b;
+        }
+      }
+    }
+
+    // 5. Voice prompts (speak only the most relevant pending one).
+    if (!offRoute && steps.isNotEmpty) {
+      String? toSay;
+      final voice = steps[stepIdx].voice;
+      for (var v = 0; v < voice.length; v++) {
+        final key = '$stepIdx:$v';
+        if (_spoken.contains(key)) continue;
+        if (distToManeuver <= voice[v].distanceAlongGeometry + 2) {
+          _spoken.add(key);
+          toSay = voice[v].announcement;
+        }
+      }
+      if (toSay != null) onSpeak(toSay);
+    }
+
+    // 6. Time remaining, based on per-step traffic durations.
+    var duration = 0.0;
+    if (steps.isNotEmpty) {
+      final stepStart = route.cumulative[steps[stepIdx].startIndex];
+      final stepLen = math.max(1.0, stepEnd - stepStart);
+      duration += steps[stepIdx].duration * (distToManeuver / stepLen);
+      for (var i = stepIdx + 1; i < steps.length; i++) {
+        duration += steps[i].duration;
+      }
+    } else {
+      duration = route.duration * (remaining / math.max(1.0, total));
+    }
+
+    final limit = bestSeg < route.maxSpeedKmh.length
+        ? route.maxSpeedKmh[bestSeg]
+        : null;
+
+    return NavProgress(
+      snapped: proj.point,
+      distanceFromRoute: proj.distance,
+      distanceAlong: along,
+      distanceRemaining: remaining,
+      durationRemaining: duration,
+      stepIndex: stepIdx,
+      distanceToManeuver: distToManeuver,
+      banner: banner,
+      nextStep: stepIdx + 1 < steps.length ? steps[stepIdx + 1] : null,
+      speedLimitKmh: limit,
+      offRoute: offRoute,
+      arrived: remaining < 25,
+    );
+  }
+
+  /// Distance along the route to a point, or null if the point isn't
+  /// within [corridor] meters of the route ahead of [fromAlong].
+  double? distanceAheadTo(LatLng p, double fromAlong, {double corridor = 40}) {
+    final coords = route.coordinates;
+    double? bestAlong;
+    var bestDist = corridor;
+    for (var i = math.max(0, _segment); i < coords.length - 1; i++) {
+      final segStart = route.cumulative[i];
+      if (segStart - fromAlong > AppConfig.reportAlertMeters * 1.5) break;
+      final proj = projectOnSegment(p, coords[i], coords[i + 1]);
+      if (proj.distance < bestDist) {
+        bestDist = proj.distance;
+        final segLen = route.cumulative[i + 1] - segStart;
+        bestAlong = segStart + segLen * proj.t;
+      }
+    }
+    if (bestAlong == null || bestAlong < fromAlong) return null;
+    return bestAlong - fromAlong;
+  }
+}

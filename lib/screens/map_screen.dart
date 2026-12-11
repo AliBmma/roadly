@@ -1,0 +1,886 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart' as geo;
+import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
+
+import '../config.dart';
+import '../models/nav_route.dart';
+import '../models/report.dart';
+import '../services/directions_service.dart';
+import '../services/navigation_engine.dart';
+import '../services/reports_service.dart';
+import '../services/search_service.dart';
+import '../services/voice_service.dart';
+import '../utils/format.dart';
+import '../utils/geo.dart' show LatLng, haversine;
+import '../utils/marker_icons.dart';
+import '../widgets/nav_widgets.dart';
+import '../widgets/sheets.dart';
+
+enum _Mode { browse, preview, navigating }
+
+class MapScreen extends StatefulWidget {
+  const MapScreen({super.key});
+
+  @override
+  State<MapScreen> createState() => _MapScreenState();
+}
+
+class _MapScreenState extends State<MapScreen> {
+  // Services
+  final _directions = DirectionsService();
+  final _search = SearchService();
+  final _voice = VoiceService();
+  final _reports = ReportsService();
+
+  // Map
+  MapboxMap? _map;
+  PolylineAnnotationManager? _routeLayer;
+  PointAnnotationManager? _reportLayer;
+  PointAnnotationManager? _destLayer;
+  final Map<String, Report> _annotationReports = {};
+  late ViewportState _viewport;
+  bool _following = true;
+
+  // Location
+  StreamSubscription<geo.Position>? _posSub;
+  geo.Position? _pos;
+  bool _loadedReports = false;
+
+  // Routing
+  _Mode _mode = _Mode.browse;
+  Place? _destination;
+  List<NavRoute> _routes = [];
+  int _selected = 0;
+  bool _loadingRoute = false;
+  final List<Place> _recent = [];
+
+  // Navigation
+  NavigationEngine? _engine;
+  NavProgress? _progress;
+  int _lastDrawnStep = -1;
+  bool _rerouting = false;
+  DateTime _lastReroute = DateTime.fromMillisecondsSinceEpoch(0);
+  Timer? _fasterRouteTimer;
+  Report? _alertReport;
+  double _alertDistance = 0;
+  final Set<String> _alerted = {};
+  Report? _confirmReport;
+  Timer? _confirmTimer;
+
+  /// Heading is only trustworthy while actually moving.
+  double? get _heading {
+    final p = _pos;
+    if (p == null || p.speed < 3 || p.heading < 0) return null;
+    return p.heading;
+  }
+
+  LatLng? get _here =>
+      _pos == null ? null : LatLng(_pos!.latitude, _pos!.longitude);
+
+  @override
+  void initState() {
+    super.initState();
+    _viewport = CameraViewportState(
+      center: Point(
+          coordinates: Position(AppConfig.defaultLng, AppConfig.defaultLat)),
+      zoom: 12,
+    );
+    _voice.init();
+    _reports.addListener(_drawReports);
+    _reports.start();
+    _startLocation();
+  }
+
+  @override
+  void dispose() {
+    _posSub?.cancel();
+    _fasterRouteTimer?.cancel();
+    _confirmTimer?.cancel();
+    _reports.removeListener(_drawReports);
+    _reports.dispose();
+    _voice.stop();
+    WakelockPlus.disable();
+    super.dispose();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Location
+
+  Future<void> _startLocation() async {
+    if (!await geo.Geolocator.isLocationServiceEnabled()) {
+      _toast('Turn on location (GPS) to navigate');
+    }
+    var perm = await geo.Geolocator.checkPermission();
+    if (perm == geo.LocationPermission.denied) {
+      perm = await geo.Geolocator.requestPermission();
+    }
+    if (perm == geo.LocationPermission.denied ||
+        perm == geo.LocationPermission.deniedForever) {
+      _toast('Location permission is needed for navigation');
+      return;
+    }
+    await _enablePuck();
+
+    final settings = geo.AndroidSettings(
+      accuracy: geo.LocationAccuracy.bestForNavigation,
+      distanceFilter: 0,
+      intervalDuration: const Duration(seconds: 1),
+    );
+    _posSub = geo.Geolocator.getPositionStream(locationSettings: settings)
+        .listen(_onPosition, onError: (_) {});
+  }
+
+  Future<void> _enablePuck() async {
+    final map = _map;
+    if (map == null) return;
+    await map.location.updateSettings(LocationComponentSettings(
+      enabled: true,
+      pulsingEnabled: true,
+      puckBearingEnabled: true,
+      puckBearing: PuckBearing.COURSE,
+    ));
+  }
+
+  void _onPosition(geo.Position p) {
+    final first = _pos == null;
+    _pos = p;
+    final here = LatLng(p.latitude, p.longitude);
+
+    if (!_loadedReports) {
+      _loadedReports = true;
+      _reports.loadAround(here);
+    }
+    if (first && _mode == _Mode.browse) {
+      _recenter(); // start by following the driver
+    }
+
+    final engine = _engine;
+    if (_mode == _Mode.navigating && engine != null) {
+      final prog = engine.update(here, accuracy: p.accuracy);
+      _progress = prog;
+
+      if (prog.arrived) {
+        _onArrived();
+        return;
+      }
+      if (prog.offRoute && !_rerouting) {
+        _reroute(reason: 'off');
+      }
+      if (prog.stepIndex != _lastDrawnStep) {
+        _lastDrawnStep = prog.stepIndex;
+        _drawRoutes(trimFrom: prog.distanceAlong);
+      }
+      _checkReportsAhead(prog);
+    }
+    if (mounted) setState(() {});
+  }
+
+  // ---------------------------------------------------------------------------
+  // Map setup
+
+  Future<void> _onMapCreated(MapboxMap map) async {
+    _map = map;
+    await map.scaleBar.updateSettings(ScaleBarSettings(enabled: false));
+    await map.compass.updateSettings(CompassSettings(enabled: false));
+    _routeLayer = await map.annotations.createPolylineAnnotationManager();
+    _destLayer = await map.annotations.createPointAnnotationManager();
+    _reportLayer = await map.annotations.createPointAnnotationManager();
+    _reportLayer!.tapEvents(onTap: (a) {
+      final r = _annotationReports[a.id];
+      if (r != null) _openReport(r);
+    });
+    await _enablePuck();
+    _drawReports();
+  }
+
+  void _onStyleLoaded(StyleLoadedEventData _) {
+    // Night mode after dark, like Waze.
+    final h = DateTime.now().hour;
+    final preset = (h >= 18 || h < 6) ? 'night' : 'day';
+    _map?.style
+        .setStyleImportConfigProperty('basemap', 'lightPreset', preset)
+        .catchError((_) {});
+  }
+
+  void _onScroll(MapContentGestureContext _) {
+    if (_following) setState(() => _following = false);
+  }
+
+  Future<void> _onLongTap(MapContentGestureContext ctx) async {
+    if (_mode == _Mode.navigating) return;
+    final c = ctx.point.coordinates;
+    final at = LatLng(c.lat.toDouble(), c.lng.toDouble());
+    final place = await _search.reverse(at) ??
+        Place('Dropped pin', '${at.lat.toStringAsFixed(5)}, ${at.lng.toStringAsFixed(5)}', at);
+    await _previewRoutesTo(place);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Drawing
+
+  static const _congestionColors = {
+    Congestion.unknown: 0xFF2F80ED,
+    Congestion.low: 0xFF2F80ED,
+    Congestion.moderate: 0xFFFFA000,
+    Congestion.heavy: 0xFFE53935,
+    Congestion.severe: 0xFF8B0000,
+  };
+
+  Future<void> _routeDrawQueue = Future<void>.value();
+
+  /// Redraws the route lines. Calls are queued so they never interleave.
+  Future<void> _drawRoutes({double trimFrom = 0}) {
+    _routeDrawQueue = _routeDrawQueue
+        .then((_) => _drawRoutesNow(trimFrom))
+        .catchError((Object e) => debugPrint('drawRoutes: $e'));
+    return _routeDrawQueue;
+  }
+
+  Future<void> _drawRoutesNow(double trimFrom) async {
+    final layer = _routeLayer;
+    if (layer == null) return;
+    await layer.deleteAll();
+    if (_routes.isEmpty) return;
+
+    final options = <PolylineAnnotationOptions>[];
+
+    // Alternatives (only while previewing), drawn grey underneath.
+    if (_mode == _Mode.preview) {
+      for (var i = 0; i < _routes.length; i++) {
+        if (i == _selected) continue;
+        options.add(PolylineAnnotationOptions(
+          geometry: _lineString(_routes[i].coordinates),
+          lineColor: 0xFFA9B4C2,
+          lineWidth: 7,
+          lineBorderColor: 0xFF7D8896,
+          lineBorderWidth: 1.5,
+          lineJoin: LineJoin.ROUND,
+        ));
+      }
+    }
+
+    // Selected route, split into traffic-coloured chunks.
+    final r = _routes[_selected];
+    final coords = r.coordinates;
+    var startSeg = 0;
+    if (trimFrom > 0) {
+      while (startSeg < coords.length - 2 &&
+          r.cumulative[startSeg + 1] < trimFrom) {
+        startSeg++;
+      }
+    }
+    var chunk = <LatLng>[coords[startSeg]];
+    Congestion? current;
+    for (var i = startSeg; i < coords.length - 1; i++) {
+      final c = i < r.congestion.length ? r.congestion[i] : Congestion.unknown;
+      final norm = c == Congestion.unknown ? Congestion.low : c;
+      if (current != null && norm != current && chunk.length > 1) {
+        options.add(_routeChunk(chunk, current));
+        chunk = <LatLng>[coords[i]];
+      }
+      current = norm;
+      chunk.add(coords[i + 1]);
+    }
+    if (chunk.length > 1) options.add(_routeChunk(chunk, current ?? Congestion.low));
+
+    await layer.createMulti(options);
+  }
+
+  PolylineAnnotationOptions _routeChunk(List<LatLng> pts, Congestion c) =>
+      PolylineAnnotationOptions(
+        geometry: _lineString(pts),
+        lineColor: _congestionColors[c],
+        lineWidth: 9,
+        lineBorderColor: 0xFF1B3A6B,
+        lineBorderWidth: 2,
+        lineJoin: LineJoin.ROUND,
+      );
+
+  LineString _lineString(List<LatLng> pts) =>
+      LineString(coordinates: [for (final p in pts) Position(p.lng, p.lat)]);
+
+  Future<void> _drawDestination() async {
+    final layer = _destLayer;
+    if (layer == null) return;
+    await layer.deleteAll();
+    final d = _destination;
+    if (d == null) return;
+    await layer.create(PointAnnotationOptions(
+      geometry: Point(coordinates: Position(d.location.lng, d.location.lat)),
+      image: await MarkerIcons.destination(),
+      iconSize: 0.8,
+    ));
+  }
+
+  bool _drawingReports = false;
+  bool _reportsDirty = false;
+
+  Future<void> _drawReports() async {
+    final layer = _reportLayer;
+    if (layer == null) return;
+    if (_drawingReports) {
+      _reportsDirty = true;
+      return;
+    }
+    _drawingReports = true;
+    try {
+      do {
+        _reportsDirty = false;
+        final list = _reports.reports;
+        final options = <PointAnnotationOptions>[];
+        for (final r in list) {
+          options.add(PointAnnotationOptions(
+            geometry: Point(
+                coordinates: Position(r.location.lng, r.location.lat)),
+            image: await MarkerIcons.emojiPin(r.type.emoji, r.type.color),
+            iconSize: 0.6,
+          ));
+        }
+        await layer.deleteAll();
+        _annotationReports.clear();
+        if (options.isEmpty) continue;
+        final created = await layer.createMulti(options);
+        for (var i = 0; i < created.length && i < list.length; i++) {
+          final a = created[i];
+          if (a != null) _annotationReports[a.id] = list[i];
+        }
+      } while (_reportsDirty);
+    } finally {
+      _drawingReports = false;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Search & route preview
+
+  Future<void> _openSearch() async {
+    final place = await Navigator.of(context).push<Place>(MaterialPageRoute(
+      builder: (_) => SearchPage(search: _search, near: _here, recent: _recent),
+    ));
+    if (place != null) await _previewRoutesTo(place);
+  }
+
+  Future<void> _previewRoutesTo(Place place) async {
+    final here = _here;
+    if (here == null) {
+      _toast('Waiting for GPS…');
+      return;
+    }
+    _recent.removeWhere((p) => p.name == place.name);
+    _recent.insert(0, place);
+    if (_recent.length > 8) _recent.removeLast();
+
+    setState(() {
+      _destination = place;
+      _loadingRoute = true;
+      _mode = _Mode.preview;
+    });
+    await _drawDestination();
+    try {
+      final routes = await _directions.route(
+        origin: here,
+        destination: place.location,
+        headingDegrees: _heading,
+      );
+      if (!mounted) return;
+      setState(() {
+        _routes = routes;
+        _selected = 0;
+        _loadingRoute = false;
+      });
+      await _drawRoutes();
+      _showOverview();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _loadingRoute = false);
+      _toast('Could not find a route: $e');
+    }
+  }
+
+  void _showOverview() {
+    if (_routes.isEmpty) return;
+    setStateWithViewportAnimation(() {
+      _following = false;
+      _viewport = OverviewViewportState(
+        geometry: _lineString(_routes[_selected].coordinates),
+        geometryPadding: const EdgeInsets.fromLTRB(50, 140, 50, 340),
+      );
+    });
+  }
+
+  void _selectRoute(int i) {
+    setState(() => _selected = i);
+    _drawRoutes();
+  }
+
+  void _cancelPreview() {
+    setState(() {
+      _mode = _Mode.browse;
+      _routes = [];
+      _destination = null;
+    });
+    _drawRoutes();
+    _drawDestination();
+    _recenter();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Navigation
+
+  void _startNavigation() {
+    if (_routes.isEmpty) return;
+    final route = _routes[_selected];
+    _routes = [route];
+    _selected = 0;
+    _engine = NavigationEngine(route, onSpeak: _voice.speak);
+    _alerted.clear();
+    _alertReport = null;
+    _lastDrawnStep = -1;
+    WakelockPlus.enable();
+    setState(() => _mode = _Mode.navigating);
+    _drawRoutes();
+    _recenter();
+    // The first GPS fix makes the engine speak the opening instruction.
+    final here = _here;
+    if (here != null) _progress = _engine!.update(here);
+    _fasterRouteTimer?.cancel();
+    _fasterRouteTimer = Timer.periodic(
+        AppConfig.fasterRouteCheck, (_) => _reroute(reason: 'faster'));
+  }
+
+  void _stopNavigation() {
+    _fasterRouteTimer?.cancel();
+    _engine = null;
+    _progress = null;
+    WakelockPlus.disable();
+    _voice.stop();
+    setState(() {
+      _mode = _Mode.browse;
+      _routes = [];
+      _destination = null;
+      _alertReport = null;
+      _confirmReport = null;
+    });
+    _drawRoutes();
+    _drawDestination();
+    _recenter();
+  }
+
+  void _onArrived() {
+    final name = _destination?.name ?? 'your destination';
+    _stopNavigation();
+    _voice.speak('You have arrived at $name');
+    showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('You have arrived 🏁'),
+        content: Text(name),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('OK')),
+        ],
+      ),
+    );
+  }
+
+  /// Off-route -> always reroute. 'faster' -> switch only if it saves time.
+  Future<void> _reroute({required String reason}) async {
+    final here = _here;
+    final dest = _destination;
+    final engine = _engine;
+    if (here == null || dest == null || engine == null || _rerouting) return;
+    final now = DateTime.now();
+    if (reason == 'off' &&
+        now.difference(_lastReroute) < const Duration(seconds: 6)) {
+      return;
+    }
+    _lastReroute = now;
+    _rerouting = true;
+    if (reason == 'off') setState(() {});
+    try {
+      final routes = await _directions.route(
+        origin: here,
+        destination: dest.location,
+        headingDegrees: _heading,
+        alternatives: false,
+      );
+      if (routes.isEmpty || _engine == null) return;
+      final best = routes.first;
+      if (reason == 'faster') {
+        final left = _progress?.durationRemaining ?? double.infinity;
+        final saving = left - best.duration;
+        if (saving < AppConfig.fasterRouteMinSavingSec) return;
+        _voice.speak(
+            'Found a faster route. Saving ${(saving / 60).round()} minutes.');
+        _toast('Faster route found · saves ${formatDuration(saving)}');
+      } else {
+        _voice.speak('Rerouting');
+      }
+      engine.replaceRoute(best);
+      _routes = [best];
+      _selected = 0;
+      _lastDrawnStep = -1;
+      await _drawRoutes();
+    } catch (_) {
+      // keep the old route; we'll retry on the next off-route fix
+    } finally {
+      _rerouting = false;
+      if (mounted) setState(() {});
+    }
+  }
+
+  void _checkReportsAhead(NavProgress prog) {
+    final engine = _engine;
+    if (engine == null) return;
+
+    // Track the active alert until we pass it, then ask "still there?".
+    final active = _alertReport;
+    if (active != null) {
+      final d = engine.distanceAheadTo(active.location, prog.distanceAlong);
+      if (d == null) {
+        _alertReport = null;
+        if (active.type != ReportType.camera) _askStillThere(active);
+      } else {
+        _alertDistance = d;
+      }
+      return;
+    }
+
+    for (final r in _reports.reports) {
+      if (_alerted.contains(r.id)) continue;
+      if (haversine(prog.snapped, r.location) > AppConfig.reportAlertMeters) {
+        continue;
+      }
+      final d = engine.distanceAheadTo(r.location, prog.distanceAlong);
+      if (d != null && d <= AppConfig.reportAlertMeters) {
+        _alerted.add(r.id);
+        _alertReport = r;
+        _alertDistance = d;
+        _voice.speak(r.type.spokenAlert);
+        break;
+      }
+    }
+  }
+
+  void _askStillThere(Report r) {
+    _confirmTimer?.cancel();
+    setState(() => _confirmReport = r);
+    _confirmTimer = Timer(const Duration(seconds: 12), () {
+      if (mounted) setState(() => _confirmReport = null);
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Reports
+
+  Future<void> _addReport() async {
+    final here = _here;
+    if (here == null) {
+      _toast('Waiting for GPS…');
+      return;
+    }
+    final type = await showReportSheet(context);
+    if (type == null) return;
+    final r = await _reports.add(type, here);
+    if (r == null) {
+      _toast('Could not send report. Check your connection.');
+    } else {
+      _alerted.add(r.id); // don't alert ourselves
+      _toast(_reports.isShared
+          ? 'Thanks! ${type.label} reported to other drivers'
+          : 'Saved on this phone (connect Supabase to share reports)');
+    }
+  }
+
+  Future<void> _openReport(Report r) async {
+    final answer = await showReportDetails(context, r);
+    if (answer != null) await _reports.vote(r, stillThere: answer);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Camera
+
+  void _recenter() {
+    setStateWithViewportAnimation(() {
+      _following = true;
+      if (_mode == _Mode.navigating) {
+        _viewport = FollowPuckViewportState(
+          zoom: 16.5,
+          bearing: const FollowPuckViewportStateBearingCourse(),
+          pitch: 50,
+          padding: MbxEdgeInsets(top: 260, left: 0, bottom: 0, right: 0),
+        );
+      } else {
+        _viewport = FollowPuckViewportState(
+          zoom: 15,
+          bearing: const FollowPuckViewportStateBearingConstant(0),
+          pitch: 0,
+        );
+      }
+    });
+  }
+
+  void _toast(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  // ---------------------------------------------------------------------------
+  // UI
+
+  @override
+  Widget build(BuildContext context) {
+    final speedKmh = ((_pos?.speed ?? 0) * 3.6).clamp(0, 400).toDouble();
+    final nav = _mode == _Mode.navigating;
+    final prog = _progress;
+
+    return Scaffold(
+      body: Stack(
+        children: [
+          MapWidget(
+            key: const ValueKey('map'),
+            styleUri: MapboxStyles.STANDARD,
+            viewport: _viewport,
+            onMapCreated: _onMapCreated,
+            onStyleLoadedListener: _onStyleLoaded,
+            onLongTapListener: _onLongTap,
+            onScrollListener: _onScroll,
+          ),
+
+          // ---- Top area
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (_mode == _Mode.browse) _searchBar(),
+                  if (_mode == _Mode.preview) _previewHeader(),
+                  if (nav && _engine != null)
+                    _banner(prog),
+                  if (nav && _rerouting)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 8),
+                      child: Center(
+                        child: Chip(
+                          avatar: SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2)),
+                          label: Text('Finding the best route…'),
+                        ),
+                      ),
+                    ),
+                  if (nav && _alertReport != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 10),
+                      child: Center(
+                        child: ReportAlert(
+                            report: _alertReport!, distance: _alertDistance),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+
+          // ---- Right-side buttons
+          Positioned(
+            right: 14,
+            bottom: nav ? 120 : (_mode == _Mode.preview ? 300 : 36),
+            child: Column(
+              children: [
+                if (!_following || _mode == _Mode.preview)
+                  FloatingActionButton.small(
+                    heroTag: 'recenter',
+                    backgroundColor: Colors.white,
+                    onPressed: _recenter,
+                    child: const Icon(Icons.my_location, color: Colors.black87),
+                  ),
+                const SizedBox(height: 12),
+                FloatingActionButton(
+                  heroTag: 'report',
+                  backgroundColor: const Color(0xFFFF9800),
+                  onPressed: _addReport,
+                  tooltip: 'Report',
+                  child: const Icon(Icons.campaign, color: Colors.white, size: 30),
+                ),
+              ],
+            ),
+          ),
+
+          // ---- Speedometer
+          if (nav)
+            Positioned(
+              left: 14,
+              bottom: 120,
+              child: Speedometer(
+                  speedKmh: speedKmh, limitKmh: prog?.speedLimitKmh),
+            ),
+
+          // ---- "Still there?"
+          if (nav && _confirmReport != null)
+            Positioned(
+              left: 12,
+              right: 12,
+              bottom: 210,
+              child: ConfirmReportCard(
+                report: _confirmReport!,
+                onAnswer: (yes) {
+                  final r = _confirmReport!;
+                  _confirmTimer?.cancel();
+                  setState(() => _confirmReport = null);
+                  _reports.vote(r, stillThere: yes);
+                },
+              ),
+            ),
+
+          // ---- Bottom panels
+          if (nav && prog != null)
+            Align(
+              alignment: Alignment.bottomCenter,
+              child: EtaBar(
+                durationLeft: prog.durationRemaining,
+                distanceLeft: prog.distanceRemaining,
+                muted: _voice.muted,
+                onStop: _stopNavigation,
+                onToggleMute: () => setState(() => _voice.muted = !_voice.muted),
+              ),
+            ),
+          if (nav && prog == null)
+            Align(
+              alignment: Alignment.bottomCenter,
+              child: EtaBar(
+                durationLeft: _engine?.route.duration ?? 0.0,
+                distanceLeft: _engine?.route.distance ?? 0.0,
+                muted: _voice.muted,
+                onStop: _stopNavigation,
+                onToggleMute: () => setState(() => _voice.muted = !_voice.muted),
+              ),
+            ),
+          if (_mode == _Mode.preview)
+            Align(alignment: Alignment.bottomCenter, child: _previewPanel()),
+        ],
+      ),
+    );
+  }
+
+  Widget _banner(NavProgress? prog) {
+    final steps = _engine!.route.steps;
+    final idx = steps.isEmpty
+        ? -1
+        : (prog?.stepIndex ?? 0).clamp(0, steps.length - 1).toInt();
+    final step = idx < 0 ? null : steps[idx];
+    return ManeuverBanner(
+      banner: prog?.banner,
+      fallbackStep: step,
+      distance: prog?.distanceToManeuver ?? step?.distance ?? 0.0,
+      thenStep: prog?.nextStep,
+    );
+  }
+
+  Widget _searchBar() {
+    return Material(
+      elevation: 6,
+      borderRadius: BorderRadius.circular(30),
+      color: Colors.white,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(30),
+        onTap: _openSearch,
+        child: const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+          child: Row(
+            children: [
+              Icon(Icons.search, color: Colors.black54),
+              SizedBox(width: 12),
+              Text('Where to?',
+                  style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.black54)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _previewHeader() {
+    final d = _destination;
+    return Material(
+      elevation: 6,
+      borderRadius: BorderRadius.circular(18),
+      color: Colors.white,
+      child: ListTile(
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back),
+          onPressed: _cancelPreview,
+        ),
+        title: Text(d?.name ?? '',
+            maxLines: 1, overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontWeight: FontWeight.w700)),
+        subtitle: (d?.address ?? '').isEmpty
+            ? null
+            : Text(d!.address, maxLines: 1, overflow: TextOverflow.ellipsis),
+      ),
+    );
+  }
+
+  Widget _previewPanel() {
+    return Material(
+      elevation: 12,
+      color: Colors.white,
+      borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+          child: _loadingRoute
+              ? const SizedBox(
+                  height: 120,
+                  child: Center(child: CircularProgressIndicator()))
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (var i = 0; i < _routes.length && i < 3; i++)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: RouteOptionTile(
+                          route: _routes[i],
+                          selected: i == _selected,
+                          fastest: _routes.length > 1 &&
+                              _routes[i].duration ==
+                                  _routes
+                                      .map((r) => r.duration)
+                                      .reduce((a, b) => a < b ? a : b),
+                          onTap: () => _selectRoute(i),
+                        ),
+                      ),
+                    const SizedBox(height: 4),
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: kBrand,
+                        foregroundColor: Colors.black,
+                        padding: const EdgeInsets.symmetric(vertical: 16),
+                        textStyle: const TextStyle(
+                            fontSize: 18, fontWeight: FontWeight.w800),
+                      ),
+                      onPressed: _routes.isEmpty ? null : _startNavigation,
+                      icon: const Icon(Icons.navigation),
+                      label: const Text('Go now'),
+                    ),
+                  ],
+                ),
+        ),
+      ),
+    );
+  }
+}

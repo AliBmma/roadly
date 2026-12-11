@@ -1,0 +1,60 @@
+import 'package:flutter/material.dart';
+import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart' show MapboxOptions;
+import 'package:supabase_flutter/supabase_flutter.dart' show Supabase;
+
+import 'config.dart';
+import 'screens/map_screen.dart';
+import 'widgets/nav_widgets.dart' show kBrand;
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  if (AppConfig.hasMapbox) {
+    MapboxOptions.setAccessToken(AppConfig.mapboxToken);
+  }
+  if (AppConfig.hasBackend) {
+    await Supabase.initialize(
+      url: AppConfig.supabaseUrl,
+      anonKey: AppConfig.supabaseAnonKey,
+    );
+  }
+  runApp(const RoadlyApp());
+}
+
+class RoadlyApp extends StatelessWidget {
+  const RoadlyApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'Roadly',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        colorSchemeSeed: kBrand,
+        useMaterial3: true,
+      ),
+      home: AppConfig.hasMapbox ? const MapScreen() : const _MissingToken(),
+    );
+  }
+}
+
+class _MissingToken extends StatelessWidget {
+  const _MissingToken();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Scaffold(
+      body: Center(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Text(
+            'Mapbox token missing.\n\nBuild the app with\n'
+            '--dart-define=MAPBOX_TOKEN=pk.xxxx\n\n'
+            'or add the MAPBOX_TOKEN secret to your GitHub repository.',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 16),
+          ),
+        ),
+      ),
+    );
+  }
+}

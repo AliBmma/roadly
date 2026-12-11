@@ -1,0 +1,20 @@
+name: roadly
+description: "Roadly - community-powered turn-by-turn navigation (Waze-style) built with Flutter + Mapbox."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ">=3.6.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  mapbox_maps_flutter: 2.31.3
+  geolocator: ^14.0.2
+  flutter_tts: ^4.2.0
+  http: ^1.5.0
+  supabase_flutter: ^2.9.0
+  wakelock_plus: ^1.3.0
+
+flutter:
+  uses-material-design: true
