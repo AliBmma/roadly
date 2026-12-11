@@ -80,7 +80,13 @@ for name in ("build.gradle.kts", "build.gradle"):
         t += """
 dependencies {
     implementation("androidx.car.app:app:1.4.0")
-    implementation("com.mapbox.extension:maps-androidauto:11.31.3")
+    // The Flutter plugin uses the NDK 27 build of the Maps SDK, so use that
+    // here too and keep the extension from pulling in the regular build.
+    implementation("com.mapbox.maps:android-ndk27:11.31.3")
+    implementation("com.mapbox.extension:maps-androidauto:11.31.3") {
+        exclude(group = "com.mapbox.maps")
+        exclude(group = "com.mapbox.common")
+    }
 }
 """
     g.write_text(t)
