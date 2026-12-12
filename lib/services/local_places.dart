@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show rootBundle;
@@ -11,33 +12,92 @@ class LocalPlace {
   final String nameEn;
   final LatLng location;
   final String kind;
-  final String key; // normalised search text
-  const LocalPlace(this.nameAr, this.nameEn, this.location, this.kind, this.key);
+  final String area; // neighbourhood, e.g. المنصور
+  final List<String> nameTokens; // normalised name words (+ alternatives)
+  final List<String> extraTokens; // type words + area
+  const LocalPlace(this.nameAr, this.nameEn, this.location, this.kind,
+      this.area, this.nameTokens, this.extraTokens);
 
   String get displayName => nameAr.isNotEmpty ? nameAr : nameEn;
 }
+
+List<String> _tokens(String normalized) => normalized
+    .split(' ')
+    .map(stripArticle)
+    .where((t) => t.isNotEmpty)
+    .toSet()
+    .toList();
 
 List<LocalPlace> _parse(String raw) {
   final list = jsonDecode(raw) as List;
   final out = <LocalPlace>[];
   for (final e in list) {
     final r = e as List;
-    final ar = (r[0] ?? '').toString();
-    final en = (r[1] ?? '').toString();
-    final key = ' ${normalizeSearch('$ar $en')} ';
+    String at(int i) => r.length > i ? (r[i] ?? '').toString() : '';
+    final ar = at(0), en = at(1), kind = at(4), alt = at(5), area = at(6);
+    final names = normalizeSearch('$ar $en $alt');
+    final extra = normalizeSearch(
+        '${kindLabelAr(kind)} ${kindSynonymsAr(kind)} ${kind.replaceAll(RegExp('[=_]'), ' ')} $area');
     out.add(LocalPlace(
       ar,
       en,
       LatLng((r[2] as num).toDouble(), (r[3] as num).toDouble()),
-      (r.length > 4 ? r[4] : '').toString(),
-      key,
+      kind,
+      area,
+      _tokens(names),
+      _tokens(extra),
     ));
   }
   return out;
 }
 
+/// Edit distance with an early exit once it exceeds [max].
+int _distance(String a, String b, int max) {
+  if ((a.length - b.length).abs() > max) return max + 1;
+  var prev = List<int>.generate(b.length + 1, (i) => i);
+  var cur = List<int>.filled(b.length + 1, 0);
+  for (var i = 1; i <= a.length; i++) {
+    cur[0] = i;
+    var rowMin = cur[0];
+    final ca = a.codeUnitAt(i - 1);
+    for (var j = 1; j <= b.length; j++) {
+      final cost = ca == b.codeUnitAt(j - 1) ? 0 : 1;
+      cur[j] = math.min(
+          math.min(cur[j - 1] + 1, prev[j] + 1), prev[j - 1] + cost);
+      if (cur[j] < rowMin) rowMin = cur[j];
+    }
+    if (rowMin > max) return max + 1;
+    final t = prev;
+    prev = cur;
+    cur = t;
+  }
+  return prev[b.length];
+}
+
+/// How well one typed word matches a list of tokens (0 = no match).
+double _wordScore(String w, List<String> tokens, {required bool fuzzy}) {
+  var best = 0.0;
+  final maxTypos = w.length >= 7 ? 2 : (w.length >= 4 ? 1 : 0);
+  for (final t in tokens) {
+    if (t == w) return 10;
+    if (t.startsWith(w)) {
+      best = math.max(best, 7 + w.length / t.length);
+    } else if (w.length >= 3 && t.contains(w)) {
+      best = math.max(best, 5.0);
+    } else if (fuzzy && maxTypos > 0 && best < 4) {
+      // A typo in a whole word, or in the start of a longer word.
+      final prefix = t.length > w.length + 1 ? t.substring(0, w.length) : t;
+      if (_distance(w, prefix, maxTypos) <= maxTypos) best = 4;
+    }
+  }
+  return best;
+}
+
 /// Offline index of Baghdad places and streets from OpenStreetMap,
 /// bundled into the app at build time (assets/places/baghdad.json).
+///
+/// Search is forgiving: partial words, spelling mistakes, missing words,
+/// place types ("مستشفى", "بنزينخانة") and area names ("المنصور") all work.
 class LocalPlaces {
   static List<LocalPlace> _all = const [];
   static Future<void>? _loading;
@@ -56,34 +116,49 @@ class LocalPlaces {
   }
 
   static Future<List<LocalPlace>> search(String query,
-      {LatLng? near, int limit = 15}) async {
+      {LatLng? near, int limit = 20}) async {
     await load();
-    final q = normalizeSearch(query);
-    if (q.isEmpty || _all.isEmpty) return const [];
-    final words = q.split(' ').map(stripArticle).where((w) => w.isNotEmpty).toList();
-    if (words.isEmpty) return const [];
+    final words = _tokens(normalizeSearch(query));
+    if (words.isEmpty || _all.isEmpty) return const [];
 
+    var results = _run(words, near, limit, fuzzy: false);
+    if (results.length < limit ~/ 2) {
+      // Not enough exact or partial hits: also allow spelling mistakes.
+      results = _run(words, near, limit, fuzzy: true);
+    }
+    return results;
+  }
+
+  static List<LocalPlace> _run(List<String> words, LatLng? near, int limit,
+      {required bool fuzzy}) {
+    // With several words, a place may miss some of them ("missing info").
+    final needed = words.length <= 1 ? 1 : (words.length * 0.6).ceil();
     final scored = <MapEntry<double, LocalPlace>>[];
     for (final p in _all) {
-      final key = p.key;
-      var ok = true;
+      var matched = 0;
+      var nameHits = 0;
       var score = 0.0;
       for (final w in words) {
-        final i = key.indexOf(w);
-        if (i < 0) {
-          ok = false;
-          break;
+        final s = _wordScore(w, p.nameTokens, fuzzy: fuzzy);
+        if (s > 0) {
+          matched++;
+          nameHits++;
+          score += s;
+          continue;
         }
-        // Bonus when the word starts a word in the name ("ال" counts as start).
-        final before = key.substring(i >= 3 ? i - 3 : 0, i);
-        if (before.endsWith(' ') || before.endsWith(' ال')) score += 3;
+        final e = _wordScore(w, p.extraTokens, fuzzy: fuzzy);
+        if (e > 0) {
+          matched++;
+          score += e * 0.6; // type / area words count a bit less
+        }
       }
-      if (!ok) continue;
-      if (key.trim() == q) score += 10;
+      if (matched < needed) continue;
+      if (nameHits == 0 && words.length > 1) score -= 2;
+      score -= (words.length - matched) * 4;
       if (p.kind.startsWith('place=')) score += 2;
-      score -= key.length / 40; // shorter names = closer match
+      score -= p.nameTokens.length * 0.3; // prefer short, precise names
       if (near != null) {
-        score -= haversine(near, p.location) / 5000; // -1 per 5 km
+        score -= haversine(near, p.location) / 4000; // -1 per 4 km
       }
       scored.add(MapEntry(score, p));
     }

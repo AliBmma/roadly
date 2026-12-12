@@ -25,6 +25,13 @@ class SearchService {
   static const _ua = 'Taiz-navigation/1.0 (https://www.aicelliq.com)';
   static const _searchLang = 'ar';
 
+  // Greater Baghdad: west, south, east, north.
+  static const _w = 44.10, _s = 33.12, _e = 44.65, _n = 33.55;
+  static const _bboxParam = '44.10,33.12,44.65,33.55';
+
+  static bool _inBaghdad(LatLng p) =>
+      p.lng >= _w && p.lng <= _e && p.lat >= _s && p.lat <= _n;
+
   final http.Client _client;
   DateTime _lastNominatim = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -33,8 +40,10 @@ class SearchService {
   Future<List<Place>> search(String query, {LatLng? near}) async {
     final q = query.trim();
     if (q.isEmpty) return const [];
-    final center =
-        near ?? const LatLng(AppConfig.defaultLat, AppConfig.defaultLng);
+    // Rank around the driver when in Baghdad, otherwise the city centre.
+    final center = (near != null && _inBaghdad(near))
+        ? near
+        : const LatLng(AppConfig.defaultLat, AppConfig.defaultLng);
 
     final results = await Future.wait<List<Place>>([
       _local(q, center),
@@ -45,14 +54,17 @@ class SearchService {
     final local = results[0];
 
     // Best local matches first, then online sources, then the rest.
+    // Online sources are filtered to Baghdad too.
+    List<Place> inCity(List<Place> l) =>
+        l.where((p) => _inBaghdad(p.location)).toList();
     final ordered = <Place>[
-      ...local.take(6),
-      ...results[1],
-      ...results[2],
-      ...results[3],
-      ...local.skip(6),
+      ...local.take(8),
+      ...inCity(results[1]),
+      ...inCity(results[2]),
+      ...inCity(results[3]),
+      ...local.skip(8),
     ];
-    return _dedupe(ordered).take(25).toList();
+    return _dedupe(ordered).take(30).toList();
   }
 
   Future<Place?> reverse(LatLng p) async {
@@ -82,15 +94,16 @@ class SearchService {
   }
 
   Future<List<Place>> _local(String q, LatLng center) async {
-    final hits = await LocalPlaces.search(q, near: center, limit: 20);
+    final hits = await LocalPlaces.search(q, near: center, limit: 25);
     return [
       for (final h in hits)
         Place(
           h.displayName,
           [
             kindLabelAr(h.kind),
-            if (h.nameAr.isNotEmpty && h.nameEn.isNotEmpty) h.nameEn,
+            h.area,
             'بغداد',
+            if (h.nameAr.isNotEmpty && h.nameEn.isNotEmpty) h.nameEn,
           ].where((s) => s.isNotEmpty).join(' · '),
           h.location,
           source: 'osm-local',
@@ -105,6 +118,7 @@ class SearchService {
       'limit': '8',
       'language': _searchLang,
       'country': 'iq',
+      'bbox': _bboxParam,
       'proximity': '${center.lng},${center.lat}',
       'access_token': AppConfig.mapboxToken,
     };
@@ -145,7 +159,7 @@ class SearchService {
       'limit': '8',
       'lat': center.lat.toString(),
       'lon': center.lng.toString(),
-      'bbox': '38.79,29.06,48.57,37.38', // Iraq
+      'bbox': _bboxParam, // Baghdad only
     });
     final res = await _client.get(uri, headers: {'User-Agent': _ua});
     if (res.statusCode != 200) return const [];
@@ -186,7 +200,8 @@ class SearchService {
       'accept-language': 'ar',
       'countrycodes': 'iq',
       'limit': '8',
-      'viewbox': '44.10,33.55,44.65,33.12', // prefer Baghdad
+      'viewbox': '44.10,33.55,44.65,33.12', // Baghdad only
+      'bounded': '1',
     });
     final res = await _client.get(uri, headers: {'User-Agent': _ua});
     if (res.statusCode != 200) return const [];

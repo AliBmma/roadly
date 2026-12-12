@@ -106,3 +106,49 @@ String kindLabelAr(String kind) {
   if (kind.startsWith('highway')) return labels[v] ?? 'شارع';
   return labels[v] ?? '';
 }
+
+/// Extra Arabic words (incl. Iraqi dialect) that should find a place type,
+/// e.g. typing "بنزينخانة" finds fuel stations.
+String kindSynonymsAr(String kind) {
+  final v = kind.contains('=') ? kind.split('=').last : kind;
+  const syn = {
+    'hospital': 'مستشفى مشفى مستشفيات طوارئ',
+    'clinic': 'عيادة عيادات طبيب دكتور مجمع طبي',
+    'doctors': 'عيادة طبيب دكتور',
+    'dentist': 'طبيب اسنان عيادة اسنان',
+    'pharmacy': 'صيدلية صيدليات دواء',
+    'fuel': 'محطة وقود بنزينخانة بانزينخانة كازية بنزين',
+    'place_of_worship': 'جامع مسجد حسينية كنيسة',
+    'restaurant': 'مطعم مطاعم اكل',
+    'fast_food': 'مطعم وجبات سريعة سندويش شاورما برغر',
+    'cafe': 'مقهى كافيه كوفي قهوة كافي',
+    'bank': 'مصرف بنك',
+    'atm': 'صراف الي',
+    'school': 'مدرسة مدارس',
+    'university': 'جامعة كلية',
+    'college': 'كلية معهد',
+    'kindergarten': 'روضة حضانة',
+    'hotel': 'فندق فنادق',
+    'park': 'حديقة متنزه منتزه',
+    'mall': 'مول مولات',
+    'supermarket': 'سوبرماركت ماركت اسواق',
+    'convenience': 'ماركت دكان اسواق',
+    'marketplace': 'سوق اسواق',
+    'police': 'شرطة مركز شرطة',
+    'fire_station': 'دفاع مدني اطفاء',
+    'bakery': 'مخبز فرن صمون خبز',
+    'car_repair': 'تصليح سيارات فيتر كراج تصليح',
+    'car': 'معرض سيارات وكالة',
+    'mobile_phone': 'موبايلات هواتف',
+    'bus_station': 'كراج موقف باصات',
+    'aerodrome': 'مطار',
+    'stadium': 'ملعب',
+    'pitch': 'ملعب ساحة',
+    'government': 'دائرة حكومية وزارة',
+    'embassy': 'سفارة',
+    'museum': 'متحف',
+    'parking': 'موقف كراج وقوف',
+    'bridge': 'جسر',
+  };
+  return syn[v] ?? '';
+}

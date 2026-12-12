@@ -2,10 +2,11 @@
 """Downloads named places and streets in Baghdad from OpenStreetMap (Overpass API)
 and writes a compact search index to assets/places/baghdad.json.
 
-Each entry: [name_ar, name_en, lat, lng, kind]
+Each entry: [name_ar, name_en, lat, lng, kind, alt_names, area]
 Run at build time by GitHub Actions. If the download fails, the existing file
 is kept so the build never breaks."""
 import json
+import math
 import pathlib
 import re
 import sys
@@ -81,6 +82,31 @@ def main():
             OUT.write_text("[]")
         return
 
+    # Neighbourhood centres, used to label every place with its area.
+    areas = []
+    for el in res["elements"]:
+        t = el.get("tags", {})
+        if t.get("place") in ("suburb", "neighbourhood", "quarter", "town", "village", "hamlet"):
+            lat = el.get("lat") or (el.get("center") or {}).get("lat")
+            lng = el.get("lon") or (el.get("center") or {}).get("lon")
+            nm = (t.get("name:ar") or t.get("name") or "").strip()
+            if lat and lng and nm:
+                areas.append((lat, lng, nm))
+    area_grid = {}
+    for a in areas:
+        area_grid.setdefault((int(a[0] * 20), int(a[1] * 20)), []).append(a)
+
+    def area_of(lat, lng):
+        best, best_d = "", 4.0  # km
+        gx, gy = int(lat * 20), int(lng * 20)
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for a in area_grid.get((gx + dx, gy + dy), ()):
+                    d = math.hypot((a[0] - lat) * 111, (a[1] - lng) * 93)
+                    if d < best_d:
+                        best, best_d = a[2], d
+        return best
+
     seen = set()
     out = []
     for el in res["elements"]:
@@ -113,7 +139,17 @@ def main():
         if key in seen:
             continue
         seen.add(key)
-        out.append([ar, en, round(lat, 6), round(lng, 6), kind])
+        alts = []
+        for k in ("alt_name", "alt_name:ar", "old_name", "old_name:ar", "official_name",
+                  "official_name:ar", "short_name", "short_name:ar", "loc_name", "brand", "brand:ar"):
+            for v in (tags.get(k) or "").split(";"):
+                v = v.strip()
+                if v and v not in (ar, en) and v not in alts:
+                    alts.append(v)
+        if name and name not in (ar, en) and name not in alts:
+            alts.append(name)
+        area = "" if tags.get("place") else area_of(lat, lng)
+        out.append([ar, en, round(lat, 6), round(lng, 6), kind, " ".join(alts)[:120], area])
 
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")))
