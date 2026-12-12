@@ -83,13 +83,14 @@ for name in ("build.gradle.kts", "build.gradle"):
         )
         t = t.replace(
             "android {",
-            "val taizLocalProps = java.util.Properties().apply {\n"
+            "val taizLocalProps = Properties().apply {\n"
             "    val f = rootProject.file(\"local.properties\")\n"
             "    if (f.exists()) f.inputStream().use { load(it) }\n"
             "}\n\n"
             "android {\n    buildFeatures {\n        resValues = true\n    }",
             1,
         )
+        t = "import java.util.Properties\n\n" + t
         t += """
 dependencies {
     implementation("androidx.car.app:app:1.4.0")
