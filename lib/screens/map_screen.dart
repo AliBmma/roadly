@@ -131,13 +131,30 @@ class _MapScreenState extends State<MapScreen> {
     }
     await _enablePuck();
 
+    _listenLocation(background: false);
+  }
+
+  /// (Re)starts GPS updates. While navigating we run as an Android
+  /// foreground service, so turns keep updating with the phone locked or
+  /// while you use Android Auto.
+  void _listenLocation({required bool background}) {
+    _posSub?.cancel();
     final settings = geo.AndroidSettings(
       accuracy: geo.LocationAccuracy.bestForNavigation,
       distanceFilter: 0,
       intervalDuration: const Duration(seconds: 1),
+      foregroundNotificationConfig: background
+          ? const geo.ForegroundNotificationConfig(
+              notificationTitle: 'Taiz',
+              notificationText: 'الملاحة تعمل',
+              notificationChannelName: 'Navigation',
+              enableWakeLock: true,
+              setOngoing: true,
+            )
+          : null,
     );
     _posSub = geo.Geolocator.getPositionStream(locationSettings: settings)
-        .listen(_onPosition, onError: (_) {});
+        .listen(_onPosition, onError: (Object e) => debugPrint('GPS: $e'));
   }
 
   Future<void> _enablePuck() async {
@@ -478,6 +495,7 @@ class _MapScreenState extends State<MapScreen> {
     _alertReport = null;
     _lastDrawnStep = -1;
     WakelockPlus.enable();
+    _listenLocation(background: true);
     setState(() => _mode = _Mode.navigating);
     _drawRoutes();
     _recenter();
@@ -494,6 +512,7 @@ class _MapScreenState extends State<MapScreen> {
     _engine = null;
     _progress = null;
     WakelockPlus.disable();
+    _listenLocation(background: false);
     _voice.stop();
     CarBridge.stop();
     setState(() {

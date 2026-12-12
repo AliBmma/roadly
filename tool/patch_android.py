@@ -18,6 +18,11 @@ perms = [
     "android.permission.INTERNET",
     "android.permission.ACCESS_FINE_LOCATION",
     "android.permission.ACCESS_COARSE_LOCATION",
+    # Keep GPS running during a trip (phone locked / Android Auto).
+    "android.permission.FOREGROUND_SERVICE",
+    "android.permission.FOREGROUND_SERVICE_LOCATION",
+    "android.permission.WAKE_LOCK",
+    "android.permission.POST_NOTIFICATIONS",
 ]
 for p in perms:
     if p not in m:
