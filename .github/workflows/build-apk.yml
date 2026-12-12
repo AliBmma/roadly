@@ -36,6 +36,10 @@ jobs:
       - name: Download Baghdad places from OpenStreetMap
         run: python3 tool/fetch_baghdad_places.py
 
+      - name: Add Overture Maps + GeoNames places
+        continue-on-error: true
+        run: python3 tool/merge_open_places.py
+
       - name: Install packages
         run: flutter pub get
 
@@ -60,9 +64,9 @@ jobs:
           cp build/app/outputs/flutter-apk/app-release.apk taiz.apk
           # Full project for Android Studio (with generated android/ folder).
           zip -qr taiz-project.zip . \
-            -x 'build/*' '.dart_tool/*' '.git/*' 'taiz.apk' \
+            -x 'build/*' '.dart_tool/*' '.git/*' 'taiz.apk' 'baghdad-places.csv' \
                'android/.gradle/*' 'android/local.properties' '*.iml' '.idea/*'
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest taiz.apk taiz-project.zip --title "Taiz (latest build)" --notes "Built from ${GITHUB_SHA::7}" --latest
+          gh release create latest taiz.apk taiz-project.zip $(ls baghdad-places.csv 2>/dev/null) --title "Taiz (latest build)" --notes "Built from ${GITHUB_SHA::7}" --latest
         env:
           GH_TOKEN: ${{ github.token }}

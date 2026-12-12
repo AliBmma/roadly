@@ -10,3 +10,4 @@ android/local.properties
 android/.gradle/
 android/key.properties
 *.jks
+baghdad-places.csv
