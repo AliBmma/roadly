@@ -78,10 +78,18 @@ for name in ("build.gradle.kts", "build.gradle"):
         # Flutter UI has started.
         t = t.replace(
             "defaultConfig {",
-            'defaultConfig {\n        resValue("string", "mapbox_access_token", System.getenv("MAPBOX_TOKEN") ?: "")',
+            'defaultConfig {\n        resValue("string", "mapbox_access_token", System.getenv("MAPBOX_TOKEN") ?: taizLocalProps.getProperty("MAPBOX_TOKEN", ""))',
             1,
         )
-        t = t.replace("android {", "android {\n    buildFeatures {\n        resValues = true\n    }", 1)
+        t = t.replace(
+            "android {",
+            "val taizLocalProps = java.util.Properties().apply {\n"
+            "    val f = rootProject.file(\"local.properties\")\n"
+            "    if (f.exists()) f.inputStream().use { load(it) }\n"
+            "}\n\n"
+            "android {\n    buildFeatures {\n        resValues = true\n    }",
+            1,
+        )
         t += """
 dependencies {
     implementation("androidx.car.app:app:1.4.0")

@@ -58,7 +58,11 @@ jobs:
       - name: Publish APK as a direct download
         run: |
           cp build/app/outputs/flutter-apk/app-release.apk taiz.apk
+          # Full project for Android Studio (with generated android/ folder).
+          zip -qr taiz-project.zip . \
+            -x 'build/*' '.dart_tool/*' '.git/*' 'taiz.apk' \
+               'android/.gradle/*' 'android/local.properties' '*.iml' '.idea/*'
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest taiz.apk --title "Taiz (latest build)" --notes "Built from ${GITHUB_SHA::7}" --latest
+          gh release create latest taiz.apk taiz-project.zip --title "Taiz (latest build)" --notes "Built from ${GITHUB_SHA::7}" --latest
         env:
           GH_TOKEN: ${{ github.token }}
