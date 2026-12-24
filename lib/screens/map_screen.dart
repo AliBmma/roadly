@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart' as geo;
@@ -140,7 +141,16 @@ class _MapScreenState extends State<MapScreen> {
   /// while you use Android Auto.
   void _listenLocation({required bool background}) {
     _posSub?.cancel();
-    final settings = geo.AndroidSettings(
+    final geo.LocationSettings settings = Platform.isIOS
+        ? geo.AppleSettings(
+            accuracy: geo.LocationAccuracy.bestForNavigation,
+            activityType: geo.ActivityType.automotiveNavigation,
+            distanceFilter: 0,
+            pauseLocationUpdatesAutomatically: false,
+            allowBackgroundLocationUpdates: background,
+            showBackgroundLocationIndicator: background,
+          )
+        : geo.AndroidSettings(
       accuracy: geo.LocationAccuracy.bestForNavigation,
       distanceFilter: 0,
       intervalDuration: const Duration(seconds: 1),

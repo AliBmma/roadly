@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:flutter_tts/flutter_tts.dart';
 
 import '../config.dart';
@@ -14,6 +16,18 @@ class VoiceService {
       await _tts.setSpeechRate(AppConfig.language == 'ar' ? 0.45 : 0.5);
       await _tts.setVolume(1.0);
       await _tts.awaitSpeakCompletion(false);
+      if (Platform.isIOS) {
+        // Speak over music and keep talking when the screen is locked.
+        await _tts.setSharedInstance(true);
+        await _tts.setIosAudioCategory(
+          IosTextToSpeechAudioCategory.playback,
+          [
+            IosTextToSpeechAudioCategoryOptions.duckOthers,
+            IosTextToSpeechAudioCategoryOptions.mixWithOthers,
+          ],
+          IosTextToSpeechAudioMode.voicePrompt,
+        );
+      }
       _ready = true;
     } catch (_) {
       _ready = false;

@@ -77,3 +77,52 @@ jobs:
           gh release create latest taiz-arm64.apk taiz.apk taiz-project.zip $(ls baghdad-places.csv 2>/dev/null) --title "Taiz (latest build)" --notes "Built from ${GITHUB_SHA::7}" --latest
         env:
           GH_TOKEN: ${{ github.token }}
+
+  ios:
+    # iPhone build (unsigned .ipa for Sideloadly / AltStore, or sign in Xcode).
+    needs: build
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.41.9
+          cache: true
+
+      - name: Generate and patch iOS project
+        env:
+          MAPBOX_TOKEN: ${{ secrets.MAPBOX_TOKEN }}
+        run: |
+          if [ ! -d ios ]; then
+            flutter create --platforms=ios --org com.aicelliq --project-name taiz .
+            rm -rf test
+          fi
+          python3 tool/patch_ios.py
+
+      - name: Download Baghdad places
+        run: |
+          python3 tool/fetch_baghdad_places.py
+          python3 tool/merge_open_places.py || true
+
+      - name: Build iOS app (unsigned)
+        env:
+          MAPBOX_TOKEN: ${{ secrets.MAPBOX_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          flutter pub get
+          flutter build ios --release --no-codesign \
+            --dart-define=MAPBOX_TOKEN="$MAPBOX_TOKEN" \
+            --dart-define=SUPABASE_URL="$SUPABASE_URL" \
+            --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
+          mkdir -p Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/
+          zip -qry taiz.ipa Payload
+          ls -la taiz.ipa
+
+      - name: Add the .ipa to the download page
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload latest taiz.ipa --clobber
