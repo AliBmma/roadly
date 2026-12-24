@@ -77,7 +77,7 @@ class _SearchPageState extends State<SearchPage> {
           textInputAction: TextInputAction.search,
           onChanged: _onChanged,
           onSubmitted: _run,
-          decoration: const InputDecoration(
+          decoration: InputDecoration(
             hintText: tr('إلى أين؟ ابحث عن مكان أو شارع', 'Where to? Search a place or street'),
             border: InputBorder.none,
           ),
