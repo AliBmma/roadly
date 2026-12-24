@@ -15,7 +15,7 @@ concurrency:
 jobs:
   ios:
     # iPhone build (unsigned .ipa for Sideloadly / AltStore, or sign in Xcode).
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v5
 
