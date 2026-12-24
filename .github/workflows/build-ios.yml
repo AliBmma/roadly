@@ -29,6 +29,8 @@ jobs:
         env:
           MAPBOX_TOKEN: ${{ secrets.MAPBOX_TOKEN }}
         run: |
+          # Mapbox's iOS plugin installs only through Swift Package Manager.
+          flutter config --enable-swift-package-manager
           if [ ! -d ios ]; then
             flutter create --platforms=ios --org com.aicelliq --project-name taiz .
             rm -rf test
