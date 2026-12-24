@@ -6,6 +6,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show Supabase;
 import 'config.dart';
 import 'l10n.dart';
 import 'screens/map_screen.dart';
+import 'screens/splash_screen.dart';
 import 'widgets/nav_widgets.dart' show kBrand;
 
 Future<void> main() async {
@@ -45,7 +46,9 @@ class TaizApp extends StatelessWidget {
           colorSchemeSeed: kBrand,
           useMaterial3: true,
         ),
-        home: AppConfig.hasMapbox ? const MapScreen() : const _MissingToken(),
+        home: AppConfig.hasMapbox
+            ? const SplashScreen(next: MapScreen())
+            : const _MissingToken(),
       ),
     );
   }
