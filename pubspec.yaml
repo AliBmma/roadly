@@ -9,6 +9,9 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  shared_preferences: ^2.3.0
   mapbox_maps_flutter: 2.31.3
   geolocator: ^14.0.2
   flutter_tts: ^4.2.0

@@ -6,6 +6,7 @@ import '../models/report.dart';
 import '../services/search_service.dart';
 import '../utils/format.dart';
 import '../utils/geo.dart';
+import '../l10n.dart';
 
 /// Full-screen "Where to?" search. Pops with the chosen [Place].
 class SearchPage extends StatefulWidget {
@@ -45,10 +46,10 @@ class _SearchPageState extends State<SearchPage> {
       if (!mounted || _controller.text != q) return;
       setState(() {
         _results = r;
-        _error = r.isEmpty ? 'لا توجد نتائج' : null;
+        _error = r.isEmpty ? tr('لا توجد نتائج', 'No results') : null;
       });
     } catch (e) {
-      if (mounted) setState(() => _error = 'تعذّر البحث. تحقق من الاتصال.');
+      if (mounted) setState(() => _error = tr('تعذّر البحث. تحقق من الاتصال.', 'Search failed. Check your connection.'));
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -66,7 +67,7 @@ class _SearchPageState extends State<SearchPage> {
     final showRecent = _controller.text.trim().isEmpty;
     final items = showRecent ? widget.recent : _results;
     return Directionality(
-      textDirection: TextDirection.rtl,
+      textDirection: L10n.ar ? TextDirection.rtl : TextDirection.ltr,
       child: Scaffold(
       appBar: AppBar(
         titleSpacing: 0,
@@ -77,7 +78,7 @@ class _SearchPageState extends State<SearchPage> {
           onChanged: _onChanged,
           onSubmitted: _run,
           decoration: const InputDecoration(
-            hintText: 'إلى أين؟ ابحث عن مكان أو شارع',
+            hintText: tr('إلى أين؟ ابحث عن مكان أو شارع', 'Where to? Search a place or street'),
             border: InputBorder.none,
           ),
           style: const TextStyle(fontSize: 18),
@@ -138,7 +139,7 @@ Future<ReportType?> showReportSheet(BuildContext context) {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Text('What do you see?',
+            Text(tr('ماذا ترى؟', 'What do you see?'),
                 style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
             const SizedBox(height: 16),
             GridView.count(
@@ -195,7 +196,7 @@ Future<bool?> showReportDetails(BuildContext context, Report r) {
             Text(r.type.label,
                 style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
             const SizedBox(height: 4),
-            Text('Reported ${timeAgo(r.createdAt)} · 👍 ${r.upvotes}',
+            Text('${tr('أُبلغ عنه', 'Reported')} ${timeAgo(r.createdAt)} · 👍 ${r.upvotes}',
                 style: TextStyle(color: Colors.grey[700])),
             const SizedBox(height: 18),
             Row(
@@ -204,7 +205,7 @@ Future<bool?> showReportDetails(BuildContext context, Report r) {
                   child: OutlinedButton.icon(
                     onPressed: () => Navigator.of(context).pop(false),
                     icon: const Icon(Icons.thumb_down),
-                    label: const Text('Not there'),
+                    label: Text(tr('غير موجود', 'Not there')),
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -212,7 +213,7 @@ Future<bool?> showReportDetails(BuildContext context, Report r) {
                   child: FilledButton.icon(
                     onPressed: () => Navigator.of(context).pop(true),
                     icon: const Icon(Icons.thumb_up),
-                    label: const Text('Still there'),
+                    label: Text(tr('ما زال موجوداً', 'Still there')),
                   ),
                 ),
               ],

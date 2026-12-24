@@ -1,3 +1,5 @@
+import 'l10n.dart';
+
 /// Build-time configuration. Values are passed with --dart-define, e.g.
 ///   flutter build apk --dart-define=MAPBOX_TOKEN=pk.xxx
 ///                     --dart-define=SUPABASE_URL=https://xyz.supabase.co
@@ -13,7 +15,7 @@ class AppConfig {
       supabaseUrl.isNotEmpty && supabaseAnonKey.isNotEmpty;
 
   /// Language for voice + instructions. 'en' or 'ar' work well in Iraq.
-  static const language = String.fromEnvironment('NAV_LANGUAGE', defaultValue: 'en');
+  static String get language => L10n.code;
 
   /// Default map centre (Baghdad) used until GPS is available.
   static const defaultLat = 33.3152;

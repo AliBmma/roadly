@@ -183,7 +183,7 @@ class TaizNavScreen(
         val builder = NavigationTemplate.Builder()
         if (CarBridge.active) {
             val stop = Action.Builder()
-                .setTitle("Stop")
+                .setTitle(if (CarBridge.arabic) "إيقاف" else "Stop")
                 .setOnClickListener { CarBridge.onStopRequested?.invoke() }
                 .build()
             builder.setActionStrip(ActionStrip.Builder().addAction(stop).build())
@@ -194,7 +194,7 @@ class TaizNavScreen(
                     CarIcon.Builder(IconCompat.createWithResource(carContext, iconRes)).build()
                 )
                 .build()
-            val cue = CarBridge.instruction.ifBlank { "Continue" }
+            val cue = CarBridge.instruction.ifBlank { if (CarBridge.arabic) "تابع" else "Continue" }
             val step = Step.Builder(cue).setManeuver(maneuver).build()
             builder.setNavigationInfo(
                 RoutingInfo.Builder()
@@ -215,7 +215,10 @@ class TaizNavScreen(
             val info = Action.Builder().setTitle("Taiz").setOnClickListener { }.build()
             builder.setActionStrip(ActionStrip.Builder().addAction(info).build())
             builder.setNavigationInfo(
-                MessageInfo.Builder("Start a trip in Taiz on your phone").build()
+                MessageInfo.Builder(
+                    if (CarBridge.arabic) "ابدأ رحلة في تطبيق Taiz على هاتفك"
+                    else "Start a trip in Taiz on your phone"
+                ).build()
             )
         }
         return builder.build()

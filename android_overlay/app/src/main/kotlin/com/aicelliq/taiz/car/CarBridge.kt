@@ -19,6 +19,7 @@ object CarBridge {
     var lat = 0.0
     var lng = 0.0
     var bearing = 0.0
+    var arabic = true
 
     var route: List<Point> = emptyList()
     var routeVersion = 0
@@ -60,6 +61,7 @@ object CarBridge {
             hasPosition = true
         }
         bearing = num(m["bearing"])
+        arabic = (m["lang"] as? String ?: "ar") == "ar"
         notifyListeners()
     }
 

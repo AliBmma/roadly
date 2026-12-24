@@ -6,6 +6,7 @@ import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../config.dart';
+import '../l10n.dart';
 import '../models/nav_route.dart';
 import '../models/report.dart';
 import '../services/car_bridge.dart';
@@ -118,7 +119,7 @@ class _MapScreenState extends State<MapScreen> {
 
   Future<void> _startLocation() async {
     if (!await geo.Geolocator.isLocationServiceEnabled()) {
-      _toast('Turn on location (GPS) to navigate');
+      _toast(tr('شغّل الموقع (GPS) لبدء الملاحة', 'Turn on location (GPS) to navigate'));
     }
     var perm = await geo.Geolocator.checkPermission();
     if (perm == geo.LocationPermission.denied) {
@@ -126,7 +127,7 @@ class _MapScreenState extends State<MapScreen> {
     }
     if (perm == geo.LocationPermission.denied ||
         perm == geo.LocationPermission.deniedForever) {
-      _toast('Location permission is needed for navigation');
+      _toast(tr('يحتاج التطبيق إذن الموقع للملاحة', 'Location permission is needed for navigation'));
       return;
     }
     await _enablePuck();
@@ -146,7 +147,7 @@ class _MapScreenState extends State<MapScreen> {
       foregroundNotificationConfig: background
           ? const geo.ForegroundNotificationConfig(
               notificationTitle: 'Taiz',
-              notificationText: 'الملاحة تعمل',
+              notificationText: 'الملاحة تعمل · Navigation running',
               notificationChannelName: 'Navigation',
               enableWakeLock: true,
               setOngoing: true,
@@ -268,7 +269,7 @@ class _MapScreenState extends State<MapScreen> {
     final c = ctx.point.coordinates;
     final at = LatLng(c.lat.toDouble(), c.lng.toDouble());
     final place = await _search.reverse(at) ??
-        Place('Dropped pin', '${at.lat.toStringAsFixed(5)}, ${at.lng.toStringAsFixed(5)}', at);
+        Place(tr('موقع محدد', 'Dropped pin'), '${at.lat.toStringAsFixed(5)}, ${at.lng.toStringAsFixed(5)}', at);
     await _previewRoutesTo(place);
   }
 
@@ -420,7 +421,7 @@ class _MapScreenState extends State<MapScreen> {
   Future<void> _previewRoutesTo(Place place) async {
     final here = _here;
     if (here == null) {
-      _toast('Waiting for GPS…');
+      _toast(tr('بانتظار إشارة GPS…', 'Waiting for GPS…'));
       return;
     }
     _recent.removeWhere((p) => p.name == place.name);
@@ -450,7 +451,8 @@ class _MapScreenState extends State<MapScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _loadingRoute = false);
-      _toast('Could not find a route: $e');
+      _toast(tr('تعذّر إيجاد طريق', 'Could not find a route'));
+      debugPrint('route: $e');
     }
   }
 
@@ -528,18 +530,18 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   void _onArrived() {
-    final name = _destination?.name ?? 'your destination';
+    final name = _destination?.name ?? tr('وجهتك', 'your destination');
     _stopNavigation();
-    _voice.speak('You have arrived at $name');
+    _voice.speak(tr('لقد وصلت إلى $name', 'You have arrived at $name'));
     showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('You have arrived 🏁'),
+        title: Text(tr('لقد وصلت 🏁', 'You have arrived 🏁')),
         content: Text(name),
         actions: [
           TextButton(
               onPressed: () => Navigator.of(context).pop(),
-              child: const Text('OK')),
+              child: Text(tr('حسناً', 'OK'))),
         ],
       ),
     );
@@ -573,10 +575,12 @@ class _MapScreenState extends State<MapScreen> {
         final saving = left - best.duration;
         if (saving < AppConfig.fasterRouteMinSavingSec) return;
         _voice.speak(
-            'Found a faster route. Saving ${(saving / 60).round()} minutes.');
-        _toast('Faster route found · saves ${formatDuration(saving)}');
+            tr('وجدت طريقاً أسرع، يوفّر ${(saving / 60).round()} دقيقة',
+                'Found a faster route. Saving ${(saving / 60).round()} minutes.'));
+        _toast(tr('طريق أسرع · يوفّر ${formatDuration(saving)}',
+            'Faster route found · saves ${formatDuration(saving)}'));
       } else {
-        _voice.speak('Rerouting');
+        _voice.speak(tr('جارٍ تغيير المسار', 'Rerouting'));
       }
       engine.replaceRoute(best);
       CarBridge.route(best.coordinates);
@@ -639,19 +643,20 @@ class _MapScreenState extends State<MapScreen> {
   Future<void> _addReport() async {
     final here = _here;
     if (here == null) {
-      _toast('Waiting for GPS…');
+      _toast(tr('بانتظار إشارة GPS…', 'Waiting for GPS…'));
       return;
     }
     final type = await showReportSheet(context);
     if (type == null) return;
     final r = await _reports.add(type, here);
     if (r == null) {
-      _toast('Could not send report. Check your connection.');
+      _toast(tr('تعذّر إرسال البلاغ. تحقق من الاتصال.', 'Could not send report. Check your connection.'));
     } else {
       _alerted.add(r.id); // don't alert ourselves
       _toast(_reports.isShared
-          ? 'Thanks! ${type.label} reported to other drivers'
-          : 'Saved on this phone (connect Supabase to share reports)');
+          ? tr('شكراً! تم إبلاغ السائقين: ${type.label}',
+              'Thanks! ${type.label} reported to other drivers')
+          : tr('تم الحفظ على هذا الهاتف فقط', 'Saved on this phone only'));
     }
   }
 
@@ -778,15 +783,16 @@ class _MapScreenState extends State<MapScreen> {
                   if (nav && _engine != null)
                     _banner(prog),
                   if (nav && _rerouting)
-                    const Padding(
-                      padding: EdgeInsets.only(top: 8),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
                       child: Center(
                         child: Chip(
-                          avatar: SizedBox(
+                          avatar: const SizedBox(
                               width: 16,
                               height: 16,
                               child: CircularProgressIndicator(strokeWidth: 2)),
-                          label: Text('Finding the best route…'),
+                          label: Text(tr('جارٍ إيجاد أفضل طريق…',
+                              'Finding the best route…')),
                         ),
                       ),
                     ),
@@ -821,7 +827,7 @@ class _MapScreenState extends State<MapScreen> {
                   heroTag: 'report',
                   backgroundColor: const Color(0xFFFF9800),
                   onPressed: _addReport,
-                  tooltip: 'Report',
+                  tooltip: tr('إبلاغ', 'Report'),
                   child: const Icon(Icons.campaign, color: Colors.white, size: 30),
                 ),
               ],
@@ -906,24 +912,38 @@ class _MapScreenState extends State<MapScreen> {
       child: InkWell(
         borderRadius: BorderRadius.circular(30),
         onTap: _openSearch,
-        child: const Padding(
-          padding: EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+        child: Padding(
+          padding: const EdgeInsetsDirectional.fromSTEB(18, 6, 6, 6),
           child: Row(
-            textDirection: TextDirection.rtl,
             children: [
-              Icon(Icons.search, color: Colors.black54),
-              SizedBox(width: 12),
-              Text('إلى أين؟',
-                  style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.black54)),
+              const Icon(Icons.search, color: Colors.black54),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(tr('إلى أين؟', 'Where to?'),
+                    style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.black54)),
+              ),
+              // Language switch: عربي <-> English
+              TextButton(
+                onPressed: _toggleLanguage,
+                child: Text(L10n.ar ? 'EN' : 'عربي',
+                    style: const TextStyle(fontWeight: FontWeight.w700)),
+              ),
             ],
           ),
         ),
       ),
     );
   }
+
+  Future<void> _toggleLanguage() async {
+    await L10n.setArabic(!L10n.ar);
+    await _voice.init(); // switch the voice language too
+    if (mounted) setState(() {});
+  }
+
 
   Widget _previewHeader() {
     final d = _destination;
@@ -988,7 +1008,7 @@ class _MapScreenState extends State<MapScreen> {
                       ),
                       onPressed: _routes.isEmpty ? null : _startNavigation,
                       icon: const Icon(Icons.navigation),
-                      label: const Text('Go now'),
+                      label: Text(tr('انطلق', 'Go now')),
                     ),
                   ],
                 ),

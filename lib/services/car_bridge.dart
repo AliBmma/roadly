@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 
+import '../l10n.dart';
 import '../utils/geo.dart';
 
 /// Sends the live trip to the native Android Auto screen
@@ -58,6 +59,7 @@ class CarBridge {
       'modifier': modifier,
       'distanceLeft': distanceLeft,
       'secondsLeft': secondsLeft,
+      'lang': L10n.code,
     });
   }
 

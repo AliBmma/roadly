@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/nav_route.dart';
 import '../models/report.dart';
 import '../utils/format.dart';
+import '../l10n.dart';
 
 const kBrand = Color(0xFF33CCFF);
 const kBannerColor = Color(0xFF1F2A44);
@@ -82,7 +83,11 @@ class ManeuverBanner extends StatelessWidget {
           children: [
             Row(
               children: [
-                Icon(icon, color: Colors.white, size: 52),
+                // Arrows must never be mirrored in right-to-left layouts.
+                Directionality(
+                  textDirection: TextDirection.ltr,
+                  child: Icon(icon, color: Colors.white, size: 52),
+                ),
                 const SizedBox(width: 14),
                 Expanded(
                   child: Column(
@@ -114,10 +119,15 @@ class ManeuverBanner extends StatelessWidget {
                 padding: const EdgeInsets.only(top: 8),
                 child: Row(
                   children: [
-                    const Text('Then ',
+                    Text(tr('ثم ', 'Then '),
                         style: TextStyle(color: Colors.white54, fontSize: 14)),
-                    Icon(maneuverIcon(then.maneuverType, then.maneuverModifier),
-                        color: Colors.white54, size: 20),
+                    Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: Icon(
+                          maneuverIcon(then.maneuverType, then.maneuverModifier),
+                          color: Colors.white54,
+                          size: 20),
+                    ),
                   ],
                 ),
               ),
@@ -162,7 +172,7 @@ class EtaBar extends StatelessWidget {
               IconButton.filledTonal(
                 onPressed: onStop,
                 icon: const Icon(Icons.close),
-                tooltip: 'End navigation',
+                tooltip: tr('إنهاء الرحلة', 'End navigation'),
               ),
               Expanded(
                 child: Column(
@@ -181,7 +191,7 @@ class EtaBar extends StatelessWidget {
               IconButton.filledTonal(
                 onPressed: onToggleMute,
                 icon: Icon(muted ? Icons.volume_off : Icons.volume_up),
-                tooltip: muted ? 'Unmute' : 'Mute',
+                tooltip: muted ? tr('تشغيل الصوت', 'Unmute') : tr('كتم الصوت', 'Mute'),
               ),
             ],
           ),
@@ -222,7 +232,7 @@ class Speedometer extends StatelessWidget {
                       fontSize: 26,
                       fontWeight: FontWeight.w800,
                       color: over ? Colors.white : Colors.black87)),
-              Text('km/h',
+              Text(tr('كم/س', 'km/h'),
                   style: TextStyle(
                       fontSize: 11,
                       color: over ? Colors.white70 : Colors.black54)),
@@ -301,20 +311,20 @@ class ConfirmReportCard extends StatelessWidget {
             Text(report.type.emoji, style: const TextStyle(fontSize: 30)),
             const SizedBox(width: 12),
             Expanded(
-              child: Text('${report.type.label} still there?',
+              child: Text(tr('هل ما زال ${report.type.label} موجوداً؟', '${report.type.label} still there?'),
                   style: const TextStyle(
                       fontSize: 17, fontWeight: FontWeight.w700)),
             ),
             IconButton.filled(
               onPressed: () => onAnswer(true),
               icon: const Icon(Icons.thumb_up),
-              tooltip: 'Still there',
+              tooltip: tr('ما زال موجوداً', 'Still there'),
             ),
             const SizedBox(width: 6),
             IconButton.filledTonal(
               onPressed: () => onAnswer(false),
               icon: const Icon(Icons.thumb_down),
-              tooltip: 'Not there',
+              tooltip: tr('غير موجود', 'Not there'),
             ),
           ],
         ),
@@ -369,7 +379,7 @@ class RouteOptionTile extends StatelessWidget {
                   Text(
                     [
                       formatDistance(route.distance),
-                      if (route.summary.isNotEmpty) 'via ${route.summary}',
+                      if (route.summary.isNotEmpty) tr('عبر ${route.summary}', 'via ${route.summary}'),
                     ].join(' · '),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -386,7 +396,7 @@ class RouteOptionTile extends StatelessWidget {
                   color: Colors.green.shade50,
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: Text('Fastest',
+                child: Text(tr('الأسرع', 'Fastest'),
                     style: TextStyle(
                         color: Colors.green.shade800,
                         fontWeight: FontWeight.w700)),

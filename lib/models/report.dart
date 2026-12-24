@@ -1,3 +1,4 @@
+import '../l10n.dart';
 import '../utils/geo.dart';
 
 enum ReportType { traffic, police, accident, hazard, closure, camera }
@@ -8,17 +9,17 @@ extension ReportTypeInfo on ReportType {
   String get label {
     switch (this) {
       case ReportType.traffic:
-        return 'Traffic jam';
+        return tr('زحام', 'Traffic jam');
       case ReportType.police:
-        return 'Police';
+        return tr('شرطة', 'Police');
       case ReportType.accident:
-        return 'Accident';
+        return tr('حادث', 'Accident');
       case ReportType.hazard:
-        return 'Hazard';
+        return tr('خطر', 'Hazard');
       case ReportType.closure:
-        return 'Road closed';
+        return tr('طريق مغلق', 'Road closed');
       case ReportType.camera:
-        return 'Speed camera';
+        return tr('كاميرا سرعة', 'Speed camera');
     }
   }
 
@@ -78,17 +79,17 @@ extension ReportTypeInfo on ReportType {
   String get spokenAlert {
     switch (this) {
       case ReportType.traffic:
-        return 'Traffic jam reported ahead';
+        return tr('زحام أمامك', 'Traffic jam reported ahead');
       case ReportType.police:
-        return 'Police reported ahead';
+        return tr('انتبه، شرطة أمامك', 'Police reported ahead');
       case ReportType.accident:
-        return 'Accident reported ahead';
+        return tr('حادث أمامك', 'Accident reported ahead');
       case ReportType.hazard:
-        return 'Hazard reported ahead';
+        return tr('انتبه، خطر أمامك', 'Hazard reported ahead');
       case ReportType.closure:
-        return 'Road closure reported ahead';
+        return tr('طريق مغلق أمامك', 'Road closure reported ahead');
       case ReportType.camera:
-        return 'Speed camera ahead';
+        return tr('كاميرا سرعة أمامك', 'Speed camera ahead');
     }
   }
 }

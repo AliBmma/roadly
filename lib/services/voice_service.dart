@@ -11,7 +11,7 @@ class VoiceService {
   Future<void> init() async {
     try {
       await _tts.setLanguage(AppConfig.language == 'ar' ? 'ar' : 'en-US');
-      await _tts.setSpeechRate(0.5);
+      await _tts.setSpeechRate(AppConfig.language == 'ar' ? 0.45 : 0.5);
       await _tts.setVolume(1.0);
       await _tts.awaitSpeakCompletion(false);
       _ready = true;

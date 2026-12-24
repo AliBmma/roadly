@@ -1,13 +1,16 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart' show MapboxOptions;
 import 'package:supabase_flutter/supabase_flutter.dart' show Supabase;
 
 import 'config.dart';
+import 'l10n.dart';
 import 'screens/map_screen.dart';
 import 'widgets/nav_widgets.dart' show kBrand;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await L10n.load();
   if (AppConfig.hasMapbox) {
     MapboxOptions.setAccessToken(AppConfig.mapboxToken);
   }
@@ -25,14 +28,25 @@ class TaizApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Taiz',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorSchemeSeed: kBrand,
-        useMaterial3: true,
+    // Rebuilds with right-to-left Arabic or English when the language changes.
+    return ValueListenableBuilder<bool>(
+      valueListenable: L10n.arabic,
+      builder: (context, arabic, _) => MaterialApp(
+        title: 'Taiz',
+        debugShowCheckedModeBanner: false,
+        locale: arabic ? const Locale('ar') : const Locale('en'),
+        supportedLocales: const [Locale('ar'), Locale('en')],
+        localizationsDelegates: const [
+          GlobalMaterialLocalizations.delegate,
+          GlobalWidgetsLocalizations.delegate,
+          GlobalCupertinoLocalizations.delegate,
+        ],
+        theme: ThemeData(
+          colorSchemeSeed: kBrand,
+          useMaterial3: true,
+        ),
+        home: AppConfig.hasMapbox ? const MapScreen() : const _MissingToken(),
       ),
-      home: AppConfig.hasMapbox ? const MapScreen() : const _MissingToken(),
     );
   }
 }
