@@ -53,20 +53,27 @@ jobs:
             --dart-define=MAPBOX_TOKEN="$MAPBOX_TOKEN" \
             --dart-define=SUPABASE_URL="$SUPABASE_URL" \
             --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
+          cp build/app/outputs/flutter-apk/app-release.apk taiz.apk
+          # Smaller APK for modern phones (64-bit ARM only).
+          flutter build apk --release --split-per-abi --target-platform android-arm64 \
+            --dart-define=MAPBOX_TOKEN="$MAPBOX_TOKEN" \
+            --dart-define=SUPABASE_URL="$SUPABASE_URL" \
+            --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk taiz-arm64.apk
+          ls -la taiz*.apk
 
       - uses: actions/upload-artifact@v4
         with:
           name: taiz-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          path: taiz.apk
 
       - name: Publish APK as a direct download
         run: |
-          cp build/app/outputs/flutter-apk/app-release.apk taiz.apk
           # Full project for Android Studio (with generated android/ folder).
           zip -qr taiz-project.zip . \
-            -x 'build/*' '.dart_tool/*' '.git/*' 'taiz.apk' 'baghdad-places.csv' \
+            -x 'build/*' '.dart_tool/*' '.git/*' 'taiz.apk' 'taiz-arm64.apk' 'baghdad-places.csv' \
                'android/.gradle/*' 'android/local.properties' '*.iml' '.idea/*'
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest taiz.apk taiz-project.zip $(ls baghdad-places.csv 2>/dev/null) --title "Taiz (latest build)" --notes "Built from ${GITHUB_SHA::7}" --latest
+          gh release create latest taiz-arm64.apk taiz.apk taiz-project.zip $(ls baghdad-places.csv 2>/dev/null) --title "Taiz (latest build)" --notes "Built from ${GITHUB_SHA::7}" --latest
         env:
           GH_TOKEN: ${{ github.token }}
