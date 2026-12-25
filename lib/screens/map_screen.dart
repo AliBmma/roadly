@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:io' show Platform;
 
@@ -54,6 +55,8 @@ class _MapScreenState extends State<MapScreen> {
   double _meRot = 0;
   Timer? _meAnim;
   double _lastTrimAlong = -1e9;
+  LatLng? _drivePoint; // where the car is drawn on the road (no side offset)
+  double _driveBearing = 0;
   final AudioPlayer _alertPlayer = AudioPlayer();
   DateTime _lastWrongAlert = DateTime.fromMillisecondsSinceEpoch(0);
   PointAnnotationManager? _reportLayer;
@@ -275,12 +278,24 @@ class _MapScreenState extends State<MapScreen> {
   /// Puts the arrow on the route, on the right-hand side of the road
   /// (Iraq drives on the right), pointing along the road.
   void _placeArrow(NavProgress prog, geo.Position p) {
-    final onRoute = prog.distanceFromRoute < 40;
-    final target = onRoute
-        ? offsetPoint(prog.snapped, prog.segmentBearing + 90, AppSettings.laneOffset)
-        : LatLng(p.latitude, p.longitude);
-    final rot = onRoute ? prog.segmentBearing : _camBearing;
-    _moveArrow(target, rot);
+    final engine = _engine;
+    final onRoute = prog.distanceFromRoute < 40 && engine != null;
+    if (!onRoute) {
+      _drivePoint = null;
+      _moveArrow(LatLng(p.latitude, p.longitude), _camBearing);
+      return;
+    }
+    // GPS fixes arrive ~1 s late; move the car ahead along the road by the
+    // distance driven in that time so it sits where you really are.
+    final speed = p.speed.isFinite ? p.speed : 0.0;
+    final lead = speed > 1.5 ? math.min(speed * 1.0, 30.0) : 0.0;
+    final (onRoad, roadBearing) = engine.pointAlong(prog.distanceAlong + lead);
+    _drivePoint = onRoad;
+    _driveBearing = roadBearing;
+    // Right-hand side of the road (Iraq drives on the right).
+    final target =
+        offsetPoint(onRoad, roadBearing + 90, AppSettings.laneOffset);
+    _moveArrow(target, roadBearing);
   }
 
   /// Glides the arrow to [to] over ~0.9 s instead of jumping each second.
@@ -331,6 +346,7 @@ class _MapScreenState extends State<MapScreen> {
     _meAnim?.cancel();
     _me = null;
     _meShown = null;
+    _drivePoint = null;
     await _meLayer?.deleteAll();
   }
 
@@ -1023,11 +1039,15 @@ class _MapScreenState extends State<MapScreen> {
     if (_mode == _Mode.preview) return;
 
     if (_mode == _Mode.navigating) {
-      final at = _progress?.snapped ?? LatLng(pos.latitude, pos.longitude);
+      final at = _drivePoint ??
+          _progress?.snapped ??
+          LatLng(pos.latitude, pos.longitude);
       final prev = _lastSnapped;
       final prog = _progress;
-      if (prog != null && prog.distanceFromRoute < 40) {
-        _camBearing = prog.segmentBearing; // follow the road, not GPS noise
+      if (_drivePoint != null) {
+        _camBearing = _driveBearing; // follow the road, not GPS noise
+      } else if (prog != null && prog.distanceFromRoute < 40) {
+        _camBearing = prog.segmentBearing;
       } else if (pos.speed > 2 && pos.heading >= 0) {
         _camBearing = pos.heading;
       } else if (prev != null && haversine(prev, at) > 4) {

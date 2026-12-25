@@ -208,6 +208,27 @@ class NavigationEngine {
     );
   }
 
+  /// Point on the route [along] meters from the start, with the road
+  /// direction there. Used to place the car exactly on the road.
+  (LatLng, double) pointAlong(double along) {
+    final coords = route.coordinates;
+    final cum = route.cumulative;
+    if (coords.length < 2) return (coords.isEmpty ? const LatLng(0, 0) : coords.first, 0);
+    final a = along.clamp(0.0, cum.last).toDouble();
+    var i = math.max(0, math.min(_segment, coords.length - 2));
+    while (i < coords.length - 2 && cum[i + 1] < a) {
+      i++;
+    }
+    while (i > 0 && cum[i] > a) {
+      i--;
+    }
+    final segLen = cum[i + 1] - cum[i];
+    final t = segLen <= 0 ? 0.0 : ((a - cum[i]) / segLen).clamp(0.0, 1.0);
+    final p0 = coords[i], p1 = coords[i + 1];
+    final pt = LatLng(p0.lat + (p1.lat - p0.lat) * t, p0.lng + (p1.lng - p0.lng) * t);
+    return (pt, bearing(p0, p1));
+  }
+
   /// Distance along the route to a point, or null if the point isn't
   /// within [corridor] meters of the route ahead of [fromAlong].
   double? distanceAheadTo(LatLng p, double fromAlong, {double corridor = 40}) {
