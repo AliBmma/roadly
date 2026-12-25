@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../config.dart';
+import '../settings.dart';
 import '../models/nav_route.dart';
 import '../utils/geo.dart';
 
@@ -39,6 +40,11 @@ class DirectionsService {
       'annotations': 'congestion,maxspeed',
       'access_token': AppConfig.mapboxToken,
     };
+    final exclude = [
+      if (AppSettings.avoidTolls) 'toll',
+      if (AppSettings.avoidHighways) 'motorway',
+    ];
+    if (exclude.isNotEmpty) params['exclude'] = exclude.join(',');
     // Tell the router which way we are driving so it doesn't send us
     // into an instant U-turn when rerouting.
     if (headingDegrees != null && headingDegrees >= 0) {

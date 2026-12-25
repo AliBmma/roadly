@@ -205,12 +205,14 @@ class EtaBar extends StatelessWidget {
 class Speedometer extends StatelessWidget {
   final double speedKmh;
   final double? limitKmh;
-  const Speedometer({super.key, required this.speedKmh, this.limitKmh});
+  final int tolerance;
+  const Speedometer(
+      {super.key, required this.speedKmh, this.limitKmh, this.tolerance = 5});
 
   @override
   Widget build(BuildContext context) {
     final limit = limitKmh;
-    final over = limit != null && speedKmh > limit + 5;
+    final over = limit != null && speedKmh > limit + tolerance;
     return Row(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.end,

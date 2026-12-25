@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show Supabase;
 
 import 'config.dart';
 import 'l10n.dart';
+import 'settings.dart';
 import 'screens/map_screen.dart';
 import 'screens/splash_screen.dart';
 import 'widgets/nav_widgets.dart' show kBrand;
@@ -12,6 +13,7 @@ import 'widgets/nav_widgets.dart' show kBrand;
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await L10n.load();
+  await AppSettings.load();
   if (AppConfig.hasMapbox) {
     MapboxOptions.setAccessToken(AppConfig.mapboxToken);
   }

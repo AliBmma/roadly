@@ -9,6 +9,8 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../config.dart';
 import '../l10n.dart';
+import '../settings.dart';
+import 'settings_screen.dart';
 import '../models/nav_route.dart';
 import '../models/report.dart';
 import '../services/car_bridge.dart';
@@ -107,6 +109,8 @@ class _MapScreenState extends State<MapScreen> {
       if (_mode == _Mode.navigating) _stopNavigation();
     };
     CarBridge.init();
+    _voice.muted = !AppSettings.voice;
+    AppSettings.changes.addListener(_onSettingsChanged);
     LocalPlaces.load(); // offline Baghdad places, loaded in the background
     _reports.addListener(_drawReports);
     _reports.start();
@@ -119,6 +123,7 @@ class _MapScreenState extends State<MapScreen> {
     _fasterRouteTimer?.cancel();
     _confirmTimer?.cancel();
     _reports.removeListener(_drawReports);
+    AppSettings.changes.removeListener(_onSettingsChanged);
     _reports.dispose();
     _voice.stop();
     _alertPlayer.dispose();
@@ -260,7 +265,7 @@ class _MapScreenState extends State<MapScreen> {
   void _placeArrow(NavProgress prog, geo.Position p) {
     final onRoute = prog.distanceFromRoute < 40;
     final target = onRoute
-        ? offsetPoint(prog.snapped, prog.segmentBearing + 90, 3.5)
+        ? offsetPoint(prog.snapped, prog.segmentBearing + 90, AppSettings.laneOffset)
         : LatLng(p.latitude, p.longitude);
     final rot = onRoute ? prog.segmentBearing : _camBearing;
     _moveArrow(target, rot);
@@ -377,13 +382,39 @@ class _MapScreenState extends State<MapScreen> {
     _drawReports();
   }
 
-  void _onStyleLoaded(StyleLoadedEventData _) {
-    // Night mode after dark, like Waze.
-    final h = DateTime.now().hour;
-    final preset = (h >= 18 || h < 6) ? 'night' : 'day';
-    _map?.style
-        .setStyleImportConfigProperty('basemap', 'lightPreset', preset)
-        .catchError((_) {});
+  void _onStyleLoaded(StyleLoadedEventData _) => _applyMapStyle();
+
+  /// Light preset, 3D buildings and labels from Settings (Mapbox Standard).
+  Future<void> _applyMapStyle() async {
+    final style = _map?.style;
+    if (style == null) return;
+    final nav = _mode == _Mode.navigating;
+    final config = <String, Object>{
+      'lightPreset': AppSettings.lightPreset(DateTime.now()),
+      'show3dObjects': AppSettings.buildings3d,
+      'showPointOfInterestLabels': AppSettings.poiLabels,
+      'showTransitLabels': !nav, // cleaner view while driving
+    };
+    for (final e in config.entries) {
+      try {
+        await style.setStyleImportConfigProperty('basemap', e.key, e.value);
+      } catch (err) {
+        debugPrint('style ${e.key}: $err');
+      }
+    }
+  }
+
+  void _onSettingsChanged() {
+    _voice.muted = !AppSettings.voice;
+    _voice.init(); // language may have changed
+    _applyMapStyle();
+    if (_mode == _Mode.navigating) _followCamera(force: true);
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _openSettings() async {
+    await Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => const SettingsScreen()));
   }
 
   void _onScroll(MapContentGestureContext _) {
@@ -640,6 +671,7 @@ class _MapScreenState extends State<MapScreen> {
     _listenLocation(background: true);
     _setPuckVisible(false); // the snapped arrow replaces the GPS dot
     setState(() => _mode = _Mode.navigating);
+    _applyMapStyle();
     _drawRoutes();
     _recenter();
     // The first GPS fix makes the engine speak the opening instruction.
@@ -658,6 +690,7 @@ class _MapScreenState extends State<MapScreen> {
     _listenLocation(background: false);
     _hideArrow();
     _setPuckVisible(true);
+    Future<void>.delayed(Duration.zero, _applyMapStyle);
     _voice.stop();
     CarBridge.stop();
     setState(() {
@@ -756,6 +789,7 @@ class _MapScreenState extends State<MapScreen> {
       return;
     }
 
+    if (!AppSettings.reportAlerts) return;
     for (final r in _reports.reports) {
       if (_alerted.contains(r.id)) continue;
       if (haversine(prog.snapped, r.location) > AppConfig.reportAlertMeters) {
@@ -860,13 +894,21 @@ class _MapScreenState extends State<MapScreen> {
         _camBearing = bearing(prev, at);
       }
       _lastSnapped = at;
+      // Professional driving view: tilted 3D, arrow in the lower part of the
+      // screen so you see more road ahead, zooming out at higher speeds.
+      final kmh = (pos.speed * 3.6).clamp(0, 140).toDouble();
+      final zoom = AppSettings.autoZoom
+          ? (17.6 - kmh / 45).clamp(15.4, 17.6).toDouble()
+          : 17.0;
+      final h = MediaQuery.of(context).size.height;
       map
           .easeTo(
             CameraOptions(
               center: Point(coordinates: Position(at.lng, at.lat)),
-              zoom: 16.5,
+              zoom: zoom,
               bearing: _camBearing,
-              pitch: 50,
+              pitch: AppSettings.driveTilt,
+              padding: MbxEdgeInsets(top: h * 0.42, left: 0, bottom: 0, right: 0),
             ),
             MapAnimationOptions(duration: force ? 600 : 950),
           )
@@ -986,7 +1028,11 @@ class _MapScreenState extends State<MapScreen> {
               left: 14,
               bottom: 120,
               child: Speedometer(
-                  speedKmh: speedKmh, limitKmh: prog?.speedLimitKmh),
+                  speedKmh: speedKmh,
+                  limitKmh: prog?.speedLimitKmh,
+                  tolerance: AppSettings.speedWarning
+                      ? AppSettings.speedTolerance
+                      : 999),
             ),
 
           // ---- "Still there?"
@@ -1015,7 +1061,7 @@ class _MapScreenState extends State<MapScreen> {
                 distanceLeft: prog.distanceRemaining,
                 muted: _voice.muted,
                 onStop: _stopNavigation,
-                onToggleMute: () => setState(() => _voice.muted = !_voice.muted),
+                onToggleMute: _toggleVoice,
               ),
             ),
           if (nav && prog == null)
@@ -1026,7 +1072,7 @@ class _MapScreenState extends State<MapScreen> {
                 distanceLeft: _engine?.route.distance ?? 0.0,
                 muted: _voice.muted,
                 onStop: _stopNavigation,
-                onToggleMute: () => setState(() => _voice.muted = !_voice.muted),
+                onToggleMute: _toggleVoice,
               ),
             ),
           if (_mode == _Mode.preview)
@@ -1071,17 +1117,21 @@ class _MapScreenState extends State<MapScreen> {
                         fontWeight: FontWeight.w600,
                         color: Colors.black54)),
               ),
-              // Language switch: عربي <-> English
-              TextButton(
-                onPressed: _toggleLanguage,
-                child: Text(L10n.ar ? 'EN' : 'عربي',
-                    style: const TextStyle(fontWeight: FontWeight.w700)),
+              IconButton(
+                onPressed: _openSettings,
+                icon: const Icon(Icons.settings),
+                tooltip: tr('الإعدادات', 'Settings'),
               ),
             ],
           ),
         ),
       ),
     );
+  }
+
+  void _toggleVoice() {
+    AppSettings.voice = !AppSettings.voice;
+    AppSettings.save(); // _onSettingsChanged applies it
   }
 
   Future<void> _toggleLanguage() async {

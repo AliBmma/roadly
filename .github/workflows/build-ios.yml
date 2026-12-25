@@ -1,8 +1,9 @@
 name: Build iPhone app
 
 on:
+  # Built on request: push a tag like ios-1, ios-2 ... (or run manually).
   push:
-    branches: [main, master]
+    tags: ['ios-*']
   workflow_dispatch:
 
 permissions:
