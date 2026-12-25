@@ -38,7 +38,9 @@ jobs:
 
       - name: Add Overture Maps + GeoNames places
         continue-on-error: true
-        run: python3 tool/merge_open_places.py
+        run: |
+          python3 -m pip install --quiet duckdb
+          python3 tool/merge_open_places.py
 
       - name: Install packages
         run: flutter pub get
