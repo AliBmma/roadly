@@ -18,7 +18,7 @@ import '../services/reports_service.dart';
 import '../services/search_service.dart';
 import '../services/voice_service.dart';
 import '../utils/format.dart';
-import '../utils/geo.dart' show LatLng, bearing, haversine;
+import '../utils/geo.dart' show LatLng, bearing, haversine, offsetPoint;
 import '../utils/marker_icons.dart';
 import '../widgets/nav_widgets.dart';
 import '../widgets/sheets.dart';
@@ -42,6 +42,14 @@ class _MapScreenState extends State<MapScreen> {
   // Map
   MapboxMap? _map;
   PolylineAnnotationManager? _routeLayer;
+  PolylineAnnotationManager? _routeLayerB; // double buffer: no flicker
+  bool _routeOnA = true;
+  PointAnnotationManager? _meLayer; // snapped arrow while navigating
+  PointAnnotation? _me;
+  LatLng? _meShown;
+  double _meRot = 0;
+  Timer? _meAnim;
+  double _lastTrimAlong = -1e9;
   PointAnnotationManager? _reportLayer;
   PointAnnotationManager? _destLayer;
   final Map<String, Report> _annotationReports = {};
@@ -64,7 +72,6 @@ class _MapScreenState extends State<MapScreen> {
   // Navigation
   NavigationEngine? _engine;
   NavProgress? _progress;
-  int _lastDrawnStep = -1;
   bool _rerouting = false;
   DateTime _lastReroute = DateTime.fromMillisecondsSinceEpoch(0);
   Timer? _fasterRouteTimer;
@@ -212,15 +219,88 @@ class _MapScreenState extends State<MapScreen> {
       if (prog.offRoute && !_rerouting) {
         _reroute(reason: 'off');
       }
-      if (prog.stepIndex != _lastDrawnStep) {
-        _lastDrawnStep = prog.stepIndex;
-        _drawRoutes(trimFrom: prog.distanceAlong);
+      // Erase the part of the route already driven (every ~10 m).
+      if ((prog.distanceAlong - _lastTrimAlong).abs() >= 10) {
+        _lastTrimAlong = prog.distanceAlong;
+        _drawRoutes(trimFrom: prog.distanceAlong, trimPoint: prog.snapped);
       }
+      _placeArrow(prog, p);
       _checkReportsAhead(prog);
     }
     if (!first) _followCamera();
     _sendToCar();
     if (mounted) setState(() {});
+  }
+
+  /// Puts the arrow on the route, on the right-hand side of the road
+  /// (Iraq drives on the right), pointing along the road.
+  void _placeArrow(NavProgress prog, geo.Position p) {
+    final onRoute = prog.distanceFromRoute < 40;
+    final target = onRoute
+        ? offsetPoint(prog.snapped, prog.segmentBearing + 90, 3.5)
+        : LatLng(p.latitude, p.longitude);
+    final rot = onRoute ? prog.segmentBearing : _camBearing;
+    _moveArrow(target, rot);
+  }
+
+  /// Glides the arrow to [to] over ~0.9 s instead of jumping each second.
+  Future<void> _moveArrow(LatLng to, double rot) async {
+    final layer = _meLayer;
+    if (layer == null) return;
+    if (_me == null) {
+      try {
+        _me = await layer.create(PointAnnotationOptions(
+          geometry: Point(coordinates: Position(to.lng, to.lat)),
+          image: await MarkerIcons.navArrow(),
+          iconSize: 0.55,
+          iconRotate: rot,
+        ));
+      } catch (e) {
+        debugPrint('arrow: $e');
+      }
+      _meShown = to;
+      _meRot = rot;
+      return;
+    }
+    final from = _meShown ?? to;
+    final fromRot = _meRot;
+    var dRot = ((rot - fromRot + 540) % 360) - 180; // shortest turn
+    if (dRot.abs() > 170) dRot = 0; // ignore GPS flips
+    _meAnim?.cancel();
+    var step = 0;
+    const steps = 9;
+    _meAnim = Timer.periodic(const Duration(milliseconds: 100), (t) {
+      step++;
+      final f = step / steps;
+      final pt = LatLng(from.lat + (to.lat - from.lat) * f,
+          from.lng + (to.lng - from.lng) * f);
+      final r = (fromRot + dRot * f) % 360;
+      _meShown = pt;
+      _meRot = r;
+      final me = _me;
+      if (me != null) {
+        me.geometry = Point(coordinates: Position(pt.lng, pt.lat));
+        me.iconRotate = r;
+        layer.update(me).catchError((Object _) {});
+      }
+      if (step >= steps) t.cancel();
+    });
+  }
+
+  Future<void> _hideArrow() async {
+    _meAnim?.cancel();
+    _me = null;
+    _meShown = null;
+    await _meLayer?.deleteAll();
+  }
+
+  Future<void> _setPuckVisible(bool visible) async {
+    if (visible) {
+      await _enablePuck();
+    } else {
+      await _map?.location
+          .updateSettings(LocationComponentSettings(enabled: false));
+    }
   }
 
   /// Mirrors the trip on Android Auto.
@@ -259,8 +339,13 @@ class _MapScreenState extends State<MapScreen> {
     await map.scaleBar.updateSettings(ScaleBarSettings(enabled: false));
     await map.compass.updateSettings(CompassSettings(enabled: false));
     _routeLayer = await map.annotations.createPolylineAnnotationManager();
+    _routeLayerB = await map.annotations.createPolylineAnnotationManager();
     _destLayer = await map.annotations.createPointAnnotationManager();
     _reportLayer = await map.annotations.createPointAnnotationManager();
+    _meLayer = await map.annotations.createPointAnnotationManager();
+    await _meLayer!.setIconRotationAlignment(IconRotationAlignment.MAP);
+    await _meLayer!.setIconPitchAlignment(IconPitchAlignment.MAP);
+    await _meLayer!.setIconAllowOverlap(true);
     _reportLayer!.tapEvents(onTap: (a) {
       final r = _annotationReports[a.id];
       if (r != null) _openReport(r);
@@ -305,18 +390,24 @@ class _MapScreenState extends State<MapScreen> {
   Future<void> _routeDrawQueue = Future<void>.value();
 
   /// Redraws the route lines. Calls are queued so they never interleave.
-  Future<void> _drawRoutes({double trimFrom = 0}) {
+  Future<void> _drawRoutes({double trimFrom = 0, LatLng? trimPoint}) {
     _routeDrawQueue = _routeDrawQueue
-        .then((_) => _drawRoutesNow(trimFrom))
+        .then((_) => _drawRoutesNow(trimFrom, trimPoint))
         .catchError((Object e) => debugPrint('drawRoutes: $e'));
     return _routeDrawQueue;
   }
 
-  Future<void> _drawRoutesNow(double trimFrom) async {
-    final layer = _routeLayer;
-    if (layer == null) return;
-    await layer.deleteAll();
-    if (_routes.isEmpty) return;
+  Future<void> _drawRoutesNow(double trimFrom, LatLng? trimPoint) async {
+    // Draw into the hidden buffer, then clear the visible one and swap,
+    // so the line never blinks while it is being trimmed.
+    final layer = _routeOnA ? _routeLayerB : _routeLayer;
+    final old = _routeOnA ? _routeLayer : _routeLayerB;
+    if (layer == null || old == null) return;
+    if (_routes.isEmpty) {
+      await layer.deleteAll();
+      await old.deleteAll();
+      return;
+    }
 
     final options = <PolylineAnnotationOptions>[];
 
@@ -345,7 +436,8 @@ class _MapScreenState extends State<MapScreen> {
         startSeg++;
       }
     }
-    var chunk = <LatLng>[coords[startSeg]];
+    final start = trimPoint ?? coords[startSeg];
+    var chunk = <LatLng>[start];
     Congestion? current;
     for (var i = startSeg; i < coords.length - 1; i++) {
       final c = i < r.congestion.length ? r.congestion[i] : Congestion.unknown;
@@ -360,6 +452,13 @@ class _MapScreenState extends State<MapScreen> {
     if (chunk.length > 1) options.add(_routeChunk(chunk, current ?? Congestion.low));
 
     await layer.createMulti(options);
+    await old.deleteAll();
+    _routeOnA = !_routeOnA;
+
+    // Android Auto / CarPlay get the remaining route too.
+    if (_mode == _Mode.navigating && trimPoint != null) {
+      CarBridge.route([start, ...coords.skip(startSeg + 1)]);
+    }
   }
 
   PolylineAnnotationOptions _routeChunk(List<LatLng> pts, Congestion c) =>
@@ -513,9 +612,10 @@ class _MapScreenState extends State<MapScreen> {
     CarBridge.route(route.coordinates);
     _alerted.clear();
     _alertReport = null;
-    _lastDrawnStep = -1;
+    _lastTrimAlong = -1e9;
     WakelockPlus.enable();
     _listenLocation(background: true);
+    _setPuckVisible(false); // the snapped arrow replaces the GPS dot
     setState(() => _mode = _Mode.navigating);
     _drawRoutes();
     _recenter();
@@ -533,6 +633,8 @@ class _MapScreenState extends State<MapScreen> {
     _progress = null;
     WakelockPlus.disable();
     _listenLocation(background: false);
+    _hideArrow();
+    _setPuckVisible(true);
     _voice.stop();
     CarBridge.stop();
     setState(() {
@@ -604,7 +706,7 @@ class _MapScreenState extends State<MapScreen> {
       CarBridge.route(best.coordinates);
       _routes = [best];
       _selected = 0;
-      _lastDrawnStep = -1;
+      _lastTrimAlong = -1e9;
       await _drawRoutes();
     } catch (_) {
       // keep the old route; we'll retry on the next off-route fix
@@ -726,7 +828,10 @@ class _MapScreenState extends State<MapScreen> {
     if (_mode == _Mode.navigating) {
       final at = _progress?.snapped ?? LatLng(pos.latitude, pos.longitude);
       final prev = _lastSnapped;
-      if (pos.speed > 2 && pos.heading >= 0) {
+      final prog = _progress;
+      if (prog != null && prog.distanceFromRoute < 40) {
+        _camBearing = prog.segmentBearing; // follow the road, not GPS noise
+      } else if (pos.speed > 2 && pos.heading >= 0) {
         _camBearing = pos.heading;
       } else if (prev != null && haversine(prev, at) > 4) {
         _camBearing = bearing(prev, at);

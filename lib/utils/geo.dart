@@ -60,3 +60,11 @@ SegmentProjection projectOnSegment(LatLng p, LatLng a, LatLng b) {
   final proj = LatLng(a.lat + (b.lat - a.lat) * t, a.lng + (b.lng - a.lng) * t);
   return SegmentProjection(proj, t, haversine(p, proj));
 }
+
+/// Moves [p] by [meters] in the direction [bearingDeg] (0 = north).
+LatLng offsetPoint(LatLng p, double bearingDeg, double meters) {
+  final b = _rad(bearingDeg);
+  final dLat = meters * math.cos(b) / 111320.0;
+  final dLng = meters * math.sin(b) / (111320.0 * math.cos(_rad(p.lat)));
+  return LatLng(p.lat + dLat, p.lng + dLng);
+}

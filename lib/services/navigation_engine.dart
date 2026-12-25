@@ -16,6 +16,8 @@ class NavProgress {
   final BannerInstruction? banner;
   final NavStep? nextStep;
   final double? speedLimitKmh;
+  /// Direction of the road segment we are on (degrees, 0 = north).
+  final double segmentBearing;
   final bool offRoute;
   final bool arrived;
 
@@ -30,6 +32,7 @@ class NavProgress {
     required this.banner,
     required this.nextStep,
     required this.speedLimitKmh,
+    this.segmentBearing = 0,
     required this.offRoute,
     required this.arrived,
   });
@@ -183,6 +186,7 @@ class NavigationEngine {
       banner: banner,
       nextStep: stepIdx + 1 < steps.length ? steps[stepIdx + 1] : null,
       speedLimitKmh: limit,
+      segmentBearing: bearing(coords[bestSeg], coords[bestSeg + 1]),
       offRoute: offRoute,
       arrived: remaining < 25,
     );
