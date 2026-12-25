@@ -122,6 +122,56 @@ class _SettingsScreenState extends State<SettingsScreen> {
             onChanged: (v) => _set(() => AppSettings.autoZoom = v),
           ),
 
+          _section(tr('القيادة', 'Driving')),
+          ListTile(
+            leading: const Icon(Icons.directions_car),
+            title: Text(tr('شكل موقعي', 'My position marker')),
+            trailing: SegmentedButton<Vehicle>(
+              segments: [
+                ButtonSegment(
+                    value: Vehicle.arrow,
+                    icon: const Icon(Icons.navigation),
+                    label: Text(tr('سهم', 'Arrow'))),
+                ButtonSegment(
+                    value: Vehicle.car,
+                    icon: const Icon(Icons.directions_car),
+                    label: Text(tr('سيارة', 'Car'))),
+              ],
+              selected: {AppSettings.vehicle},
+              onSelectionChanged: (v) => _set(() => AppSettings.vehicle = v.first),
+            ),
+          ),
+          ListTile(
+            leading: const Icon(Icons.route),
+            title: Text(tr('لون خط الطريق', 'Route line colour')),
+            subtitle: Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Wrap(
+                spacing: 10,
+                children: [
+                  for (final col in routeColors)
+                    GestureDetector(
+                      onTap: () => _set(() => AppSettings.routeColor = col),
+                      child: Container(
+                        width: 32,
+                        height: 32,
+                        decoration: BoxDecoration(
+                          color: Color(col),
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: AppSettings.routeColor == col
+                                ? Colors.black87
+                                : Colors.white,
+                            width: AppSettings.routeColor == col ? 3 : 2,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+
           _section(tr('الصوت والتنبيهات', 'Voice & alerts')),
           SwitchListTile(
             secondary: const Icon(Icons.record_voice_over),

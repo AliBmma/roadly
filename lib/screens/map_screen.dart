@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 import 'dart:io' show Platform;
 
 import 'package:audioplayers/audioplayers.dart' show AudioPlayer, AssetSource;
@@ -187,7 +188,7 @@ class _MapScreenState extends State<MapScreen> {
   Future<void> _enablePuck() async {
     final map = _map;
     if (map == null) return;
-    final arrow = await MarkerIcons.navArrow();
+    final arrow = await _vehicleImage();
     await map.location.updateSettings(LocationComponentSettings(
       enabled: true,
       pulsingEnabled: false,
@@ -243,6 +244,17 @@ class _MapScreenState extends State<MapScreen> {
     if (mounted) setState(() {});
   }
 
+  Future<Uint8List> _vehicleImage() => AppSettings.vehicle == Vehicle.car
+      ? MarkerIcons.car()
+      : MarkerIcons.navArrow();
+
+  /// Arrow <-> car while driving.
+  void _toggleVehicle() {
+    AppSettings.vehicle =
+        AppSettings.vehicle == Vehicle.car ? Vehicle.arrow : Vehicle.car;
+    AppSettings.save();
+  }
+
   /// Plays the driver's own "wrong road" recording (at most every 20 s).
   void _wrongRoadAlert() {
     if (_voice.muted) return;
@@ -279,7 +291,7 @@ class _MapScreenState extends State<MapScreen> {
       try {
         _me = await layer.create(PointAnnotationOptions(
           geometry: Point(coordinates: Position(to.lng, to.lat)),
-          image: await MarkerIcons.navArrow(),
+          image: await _vehicleImage(),
           iconSize: 0.55,
           iconRotate: rot,
         ));
@@ -374,6 +386,13 @@ class _MapScreenState extends State<MapScreen> {
     await _meLayer!.setIconRotationAlignment(IconRotationAlignment.MAP);
     await _meLayer!.setIconPitchAlignment(IconPitchAlignment.MAP);
     await _meLayer!.setIconAllowOverlap(true);
+    // Tap a place or area name on the map to drive there.
+    map.addInteraction(TapInteraction(StandardPOIs(), (feature, ctx) {
+      _onPlaceTapped(feature.name, feature.geometry, ctx);
+    }));
+    map.addInteraction(TapInteraction(StandardPlaceLabels(), (feature, ctx) {
+      _onPlaceTapped(feature.name, feature.geometry, ctx);
+    }));
     _reportLayer!.tapEvents(onTap: (a) {
       final r = _annotationReports[a.id];
       if (r != null) _openReport(r);
@@ -383,6 +402,58 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   void _onStyleLoaded(StyleLoadedEventData _) => _applyMapStyle();
+
+  Future<void> _onPlaceTapped(String? name, Map<String?, Object?> geometry,
+      MapContentGestureContext ctx) async {
+    if (_mode == _Mode.navigating || !mounted) return;
+    var at = LatLng(ctx.point.coordinates.lat.toDouble(),
+        ctx.point.coordinates.lng.toDouble());
+    final coords = geometry['coordinates'];
+    if (geometry['type'] == 'Point' && coords is List && coords.length >= 2) {
+      at = LatLng((coords[1] as num).toDouble(), (coords[0] as num).toDouble());
+    }
+    final title = (name == null || name.isEmpty) ? tr('موقع', 'Place') : name;
+    final go = await showModalBottomSheet<bool>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(title,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                      fontSize: 22, fontWeight: FontWeight.w800)),
+              if (_here != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(formatDistance(haversine(_here!, at)),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.grey[700])),
+                ),
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: kBrand,
+                  foregroundColor: Colors.black,
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                ),
+                onPressed: () => Navigator.of(context).pop(true),
+                icon: const Icon(Icons.directions_car),
+                label: Text(tr('القيادة إلى هنا', 'Drive here'),
+                    style: const TextStyle(
+                        fontSize: 17, fontWeight: FontWeight.w800)),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (go == true) await _previewRoutesTo(Place(title, '', at));
+  }
 
   /// Light preset, 3D buildings and labels from Settings (Mapbox Standard).
   Future<void> _applyMapStyle() async {
@@ -451,7 +522,18 @@ class _MapScreenState extends State<MapScreen> {
     }
   }
 
+  Vehicle _shownVehicle = AppSettings.vehicle;
+
   void _onSettingsChanged() {
+    if (_shownVehicle != AppSettings.vehicle) {
+      _shownVehicle = AppSettings.vehicle;
+      if (_mode == _Mode.navigating) {
+        _hideArrow(); // recreated with the new image on the next GPS fix
+      } else {
+        _enablePuck();
+      }
+    }
+    if (_routes.isNotEmpty) _drawRoutes(trimFrom: _lastTrimAlong < 0 ? 0 : _lastTrimAlong);
     _voice.muted = !AppSettings.voice;
     _voice.init(); // language may have changed
     _applyMapStyle();
@@ -481,8 +563,8 @@ class _MapScreenState extends State<MapScreen> {
   // Drawing
 
   static const _congestionColors = {
-    Congestion.unknown: 0xFF2F80ED,
-    Congestion.low: 0xFF2F80ED,
+    Congestion.unknown: 0,
+    Congestion.low: 0,
     Congestion.moderate: 0xFFFFA000,
     Congestion.heavy: 0xFFE53935,
     Congestion.severe: 0xFF8B0000,
@@ -565,12 +647,21 @@ class _MapScreenState extends State<MapScreen> {
   PolylineAnnotationOptions _routeChunk(List<LatLng> pts, Congestion c) =>
       PolylineAnnotationOptions(
         geometry: _lineString(pts),
-        lineColor: _congestionColors[c],
+        lineColor: (_congestionColors[c] ?? 0) == 0
+            ? AppSettings.routeColor
+            : _congestionColors[c],
         lineWidth: 9,
-        lineBorderColor: 0xFF1B3A6B,
+        lineBorderColor: _darker(AppSettings.routeColor),
         lineBorderWidth: 2,
         lineJoin: LineJoin.ROUND,
       );
+
+  static int _darker(int argb) {
+    final c = Color(argb);
+    return Color.fromARGB(255, (c.r * 255 * 0.55).round(),
+            (c.g * 255 * 0.55).round(), (c.b * 255 * 0.55).round())
+        .toARGB32();
+  }
 
   LineString _lineString(List<LatLng> pts) =>
       LineString(coordinates: [for (final p in pts) Position(p.lng, p.lat)]);
@@ -911,11 +1002,13 @@ class _MapScreenState extends State<MapScreen> {
     if (pos == null) return;
     setStateWithViewportAnimation(() {
       _following = true;
+      // Opens in 3D: tilted view so buildings stand up right away.
+      final threeD = AppSettings.buildings3d;
       _viewport = CameraViewportState(
         center: Point(coordinates: Position(pos.longitude, pos.latitude)),
-        zoom: 15,
+        zoom: threeD ? 16.3 : 15,
         bearing: 0,
-        pitch: 0,
+        pitch: threeD ? 55 : 0,
       );
     });
     _lastCamPoint = LatLng(pos.latitude, pos.longitude);
@@ -1057,6 +1150,20 @@ class _MapScreenState extends State<MapScreen> {
                     onPressed: _recenter,
                     child: const Icon(Icons.my_location, color: Colors.black87),
                   ),
+                if (nav) ...[
+                  const SizedBox(height: 12),
+                  FloatingActionButton.small(
+                    heroTag: 'vehicle',
+                    backgroundColor: Colors.white,
+                    onPressed: _toggleVehicle,
+                    tooltip: tr('سهم / سيارة', 'Arrow / car'),
+                    child: Icon(
+                        AppSettings.vehicle == Vehicle.car
+                            ? Icons.navigation
+                            : Icons.directions_car,
+                        color: Colors.black87),
+                  ),
+                ],
                 const SizedBox(height: 12),
                 FloatingActionButton(
                   heroTag: 'report',
@@ -1240,6 +1347,46 @@ class _MapScreenState extends State<MapScreen> {
                           onTap: () => _selectRoute(i),
                         ),
                       ),
+                    // Route line colour for this trip
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Row(
+                        children: [
+                          Text(tr('لون الخط', 'Line colour'),
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.w600)),
+                          const Spacer(),
+                          for (final col in routeColors)
+                            GestureDetector(
+                              onTap: () {
+                                setState(() => AppSettings.routeColor = col);
+                                AppSettings.save();
+                                _drawRoutes();
+                              },
+                              child: Container(
+                                width: 30,
+                                height: 30,
+                                margin:
+                                    const EdgeInsetsDirectional.only(start: 8),
+                                decoration: BoxDecoration(
+                                  color: Color(col),
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: AppSettings.routeColor == col
+                                        ? Colors.black87
+                                        : Colors.white,
+                                    width: AppSettings.routeColor == col ? 3 : 2,
+                                  ),
+                                  boxShadow: const [
+                                    BoxShadow(
+                                        blurRadius: 3, color: Colors.black26)
+                                  ],
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
                     const SizedBox(height: 4),
                     FilledButton.icon(
                       style: FilledButton.styleFrom(

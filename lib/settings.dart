@@ -3,6 +3,19 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 enum MapTheme { auto, day, dusk, night }
 
+/// Marker for "me" while driving.
+enum Vehicle { arrow, car }
+
+/// Route line colours offered when starting a trip.
+const routeColors = <int>[
+  0xFF2F80ED, // blue
+  0xFF8E44EC, // purple
+  0xFF19B36B, // green
+  0xFFFF8A00, // orange
+  0xFFE8336B, // pink
+  0xFF00B8D9, // cyan
+];
+
 /// User settings, saved on the phone. Listen to [AppSettings.changes]
 /// to react when something is changed in the Settings screen.
 class AppSettings {
@@ -12,6 +25,8 @@ class AppSettings {
   static MapTheme theme = MapTheme.auto;
   static bool buildings3d = true;
   static double buildingScale = 1.8; // taller buildings (1.0 = real data)
+  static int routeColor = 0xFF2F80ED;
+  static Vehicle vehicle = Vehicle.arrow;
   static bool poiLabels = true;
   static double driveTilt = 60; // degrees, 30-70
   static bool autoZoom = true; // zoom out at higher speeds
@@ -37,6 +52,8 @@ class AppSettings {
       theme = MapTheme.values[(p.getInt('${_p}theme') ?? 0).clamp(0, 3)];
       buildings3d = p.getBool('${_p}b3d') ?? true;
       buildingScale = p.getDouble('${_p}bscale') ?? 1.8;
+      routeColor = p.getInt('${_p}rcolor') ?? 0xFF2F80ED;
+      vehicle = (p.getString('${_p}vehicle') ?? 'arrow') == 'car' ? Vehicle.car : Vehicle.arrow;
       poiLabels = p.getBool('${_p}poi') ?? true;
       driveTilt = p.getDouble('${_p}tilt') ?? 60;
       autoZoom = p.getBool('${_p}autozoom') ?? true;
@@ -57,6 +74,8 @@ class AppSettings {
       await p.setInt('${_p}theme', theme.index);
       await p.setBool('${_p}b3d', buildings3d);
       await p.setDouble('${_p}bscale', buildingScale);
+      await p.setInt('${_p}rcolor', routeColor);
+      await p.setString('${_p}vehicle', vehicle.name);
       await p.setBool('${_p}poi', poiLabels);
       await p.setDouble('${_p}tilt', driveTilt);
       await p.setBool('${_p}autozoom', autoZoom);
