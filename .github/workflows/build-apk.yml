@@ -75,8 +75,15 @@ jobs:
           zip -qr taiz-project.zip . \
             -x 'build/*' '.dart_tool/*' '.git/*' 'taiz.apk' 'taiz-arm64.apk' 'baghdad-places.csv' \
                'android/.gradle/*' 'android/local.properties' '*.iml' '.idea/*'
-          gh release delete latest --yes --cleanup-tag || true
-          gh release create latest taiz-arm64.apk taiz.apk taiz-project.zip $(ls baghdad-places.csv 2>/dev/null) --title "Taiz (latest build)" --notes "Built from ${GITHUB_SHA::7}" --latest
+          FILES="taiz-arm64.apk taiz.apk taiz-project.zip $(ls baghdad-places.csv 2>/dev/null)"
+          # Update the release in place so the last good taiz.ipa is kept
+          # even when the iPhone build can't run.
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest $FILES --clobber
+            gh release edit latest --notes "Built from ${GITHUB_SHA::7}"
+          else
+            gh release create latest $FILES --title "Taiz (latest build)" --notes "Built from ${GITHUB_SHA::7}" --latest
+          fi
         env:
           GH_TOKEN: ${{ github.token }}
 
