@@ -303,12 +303,15 @@ class _MapScreenState extends State<MapScreen> {
     final layer = _meLayer;
     if (layer == null) return;
     if (_me == null) {
+      if (AppSettings.vehicle == Vehicle.car) await _ensureCar3D(to, rot);
       try {
         _me = await layer.create(PointAnnotationOptions(
           geometry: Point(coordinates: Position(to.lng, to.lat)),
           image: await _vehicleImage(),
           iconSize: 0.55,
           iconRotate: rot,
+          // Hidden while the 3D car is shown (kept as a fallback).
+          iconOpacity: _car3dReady ? 0 : 1,
         ));
       } catch (e) {
         debugPrint('arrow: $e');
@@ -332,6 +335,7 @@ class _MapScreenState extends State<MapScreen> {
       final r = (fromRot + dRot * f) % 360;
       _meShown = pt;
       _meRot = r;
+      if (_car3dReady) _updateCar3D(pt, r);
       final me = _me;
       if (me != null) {
         me.geometry = Point(coordinates: Position(pt.lng, pt.lat));
@@ -342,8 +346,78 @@ class _MapScreenState extends State<MapScreen> {
     });
   }
 
+  // ---- 3D car (Mapbox model layer with Taiz's own low-poly car) ----
+  static const _carModel = 'taiz-car-model';
+  static const _carSource = 'taiz-car-src';
+  static const _carLayer = 'taiz-car-3d';
+  bool _car3dReady = false;
+
+  String _carGeoJson(LatLng p) => '{"type":"Feature","geometry":{"type":"Point",'
+      '"coordinates":[${p.lng},${p.lat}]},"properties":{}}';
+
+  Future<void> _ensureCar3D(LatLng at, double rot) async {
+    final style = _map?.style;
+    if (style == null || _car3dReady) return;
+    try {
+      await style.addStyleModel(
+          _carModel, 'asset://assets/models/taiz_car.glb');
+      if (!await style.styleSourceExists(_carSource)) {
+        await style.addSource(
+            GeoJsonSource(id: _carSource, data: _carGeoJson(at)));
+      }
+      if (await style.styleLayerExists(_carLayer)) {
+        await style.removeStyleLayer(_carLayer);
+      }
+      await style.addLayer(ModelLayer(
+        id: _carLayer,
+        sourceId: _carSource,
+        modelId: _carModel,
+        modelType: ModelType.COMMON_3D,
+        modelRotation: [0, 0, rot], // model faces north; rotate to the road
+        // About the same size on screen at any zoom.
+        modelScaleExpression: [
+          'interpolate',
+          ['exponential', 2],
+          ['zoom'],
+          14,
+          ['literal', [36, 36, 36]],
+          20,
+          ['literal', [0.56, 0.56, 0.56]],
+        ],
+        modelCastShadows: true,
+        modelEmissiveStrength: 0.6,
+      ));
+      _car3dReady = true;
+    } catch (e) {
+      debugPrint('3D car: $e'); // falls back to the flat car icon
+    }
+  }
+
+  void _updateCar3D(LatLng p, double rot) {
+    final style = _map?.style;
+    if (style == null) return;
+    style
+        .setStyleSourceProperty(_carSource, 'data', _carGeoJson(p))
+        .catchError((Object _) {});
+    style
+        .setStyleLayerProperty(_carLayer, 'model-rotation', [0, 0, rot])
+        .catchError((Object _) {});
+  }
+
+  Future<void> _removeCar3D() async {
+    final style = _map?.style;
+    _car3dReady = false;
+    if (style == null) return;
+    try {
+      if (await style.styleLayerExists(_carLayer)) {
+        await style.removeStyleLayer(_carLayer);
+      }
+    } catch (_) {}
+  }
+
   Future<void> _hideArrow() async {
     _meAnim?.cancel();
+    await _removeCar3D();
     _me = null;
     _meShown = null;
     _drivePoint = null;
@@ -578,14 +652,6 @@ class _MapScreenState extends State<MapScreen> {
   // ---------------------------------------------------------------------------
   // Drawing
 
-  static const _congestionColors = {
-    Congestion.unknown: 0,
-    Congestion.low: 0,
-    Congestion.moderate: 0xFFFFA000,
-    Congestion.heavy: 0xFFE53935,
-    Congestion.severe: 0xFF8B0000,
-  };
-
   Future<void> _routeDrawQueue = Future<void>.value();
 
   /// Redraws the route lines. Calls are queued so they never interleave.
@@ -636,19 +702,37 @@ class _MapScreenState extends State<MapScreen> {
       }
     }
     final start = trimPoint ?? coords[startSeg];
+    final remaining = <LatLng>[start, ...coords.skip(startSeg + 1)];
+
+    // Whole route in the colour the driver picked…
+    if (remaining.length > 1) {
+      options.add(PolylineAnnotationOptions(
+        geometry: _lineString(remaining),
+        lineColor: AppSettings.routeColor,
+        lineWidth: 10,
+        lineBorderColor: _darker(AppSettings.routeColor),
+        lineBorderWidth: 2,
+        lineJoin: LineJoin.ROUND,
+      ));
+    }
+    // …with only real traffic jams drawn on top as a thinner line.
     var chunk = <LatLng>[start];
     Congestion? current;
     for (var i = startSeg; i < coords.length - 1; i++) {
       final c = i < r.congestion.length ? r.congestion[i] : Congestion.unknown;
-      final norm = c == Congestion.unknown ? Congestion.low : c;
-      if (current != null && norm != current && chunk.length > 1) {
-        options.add(_routeChunk(chunk, current));
-        chunk = <LatLng>[coords[i]];
+      final jam = c == Congestion.heavy || c == Congestion.severe ? c : null;
+      if (jam != current) {
+        if (current != null && chunk.length > 1) {
+          options.add(_jamChunk(chunk, current));
+        }
+        chunk = <LatLng>[i == startSeg ? start : coords[i]];
       }
-      current = norm;
+      current = jam;
       chunk.add(coords[i + 1]);
     }
-    if (chunk.length > 1) options.add(_routeChunk(chunk, current ?? Congestion.low));
+    if (current != null && chunk.length > 1) {
+      options.add(_jamChunk(chunk, current));
+    }
 
     await layer.createMulti(options);
     await old.deleteAll();
@@ -656,19 +740,15 @@ class _MapScreenState extends State<MapScreen> {
 
     // Android Auto / CarPlay get the remaining route too.
     if (_mode == _Mode.navigating && trimPoint != null) {
-      CarBridge.route([start, ...coords.skip(startSeg + 1)]);
+      CarBridge.route(remaining);
     }
   }
 
-  PolylineAnnotationOptions _routeChunk(List<LatLng> pts, Congestion c) =>
+  PolylineAnnotationOptions _jamChunk(List<LatLng> pts, Congestion c) =>
       PolylineAnnotationOptions(
         geometry: _lineString(pts),
-        lineColor: (_congestionColors[c] ?? 0) == 0
-            ? AppSettings.routeColor
-            : _congestionColors[c],
-        lineWidth: 9,
-        lineBorderColor: _darker(AppSettings.routeColor),
-        lineBorderWidth: 2,
+        lineColor: c == Congestion.severe ? 0xFFB00020 : 0xFFE53935,
+        lineWidth: 5,
         lineJoin: LineJoin.ROUND,
       );
 
