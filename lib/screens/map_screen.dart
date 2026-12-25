@@ -389,9 +389,12 @@ class _MapScreenState extends State<MapScreen> {
     final style = _map?.style;
     if (style == null) return;
     final nav = _mode == _Mode.navigating;
+    final preset = AppSettings.lightPreset(DateTime.now());
     final config = <String, Object>{
-      'lightPreset': AppSettings.lightPreset(DateTime.now()),
+      'lightPreset': preset,
       'show3dObjects': AppSettings.buildings3d,
+      // Our own taller buildings replace Standard's (landmarks/trees stay).
+      'show3dBuildings': false,
       'showPointOfInterestLabels': AppSettings.poiLabels,
       'showTransitLabels': !nav, // cleaner view while driving
     };
@@ -401,6 +404,50 @@ class _MapScreenState extends State<MapScreen> {
       } catch (err) {
         debugPrint('style ${e.key}: $err');
       }
+    }
+    await _applyBuildings(style, preset);
+  }
+
+  /// 3D buildings from Mapbox Streets, with heights scaled up for a more
+  /// realistic city feel while driving (Settings → Building height).
+  Future<void> _applyBuildings(StyleManager style, String preset) async {
+    const srcId = 'taiz-buildings-src';
+    const layerId = 'taiz-buildings-3d';
+    try {
+      if (await style.styleLayerExists(layerId)) {
+        await style.removeStyleLayer(layerId);
+      }
+      if (!AppSettings.buildings3d) return;
+      if (!await style.styleSourceExists(srcId)) {
+        await style.addSource(VectorSource(
+            id: srcId, url: 'mapbox://mapbox.mapbox-streets-v8'));
+      }
+      final k = AppSettings.buildingScale;
+      final dark = preset == 'night' || preset == 'dusk';
+      await style.addLayer(FillExtrusionLayer(
+        id: layerId,
+        sourceId: srcId,
+        sourceLayer: 'building',
+        minZoom: 14.5,
+        slot: 'middle',
+        filter: ['==', ['get', 'extrude'], 'true'],
+        // Buildings without height data get 3 floors (9 m), then scaled.
+        fillExtrusionHeightExpression: [
+          '*',
+          ['max', ['coalesce', ['get', 'height'], 0], 9],
+          k,
+        ],
+        fillExtrusionBaseExpression: [
+          '*',
+          ['coalesce', ['get', 'min_height'], 0],
+          k,
+        ],
+        fillExtrusionColor: dark ? 0xFF2E3650 : 0xFFE4DED4,
+        fillExtrusionOpacity: 0.96,
+        fillExtrusionAmbientOcclusionIntensity: 0.4,
+      ));
+    } catch (e) {
+      debugPrint('buildings: $e');
     }
   }
 

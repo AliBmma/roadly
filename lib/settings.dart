@@ -11,6 +11,7 @@ class AppSettings {
   // Map
   static MapTheme theme = MapTheme.auto;
   static bool buildings3d = true;
+  static double buildingScale = 1.8; // taller buildings (1.0 = real data)
   static bool poiLabels = true;
   static double driveTilt = 60; // degrees, 30-70
   static bool autoZoom = true; // zoom out at higher speeds
@@ -35,6 +36,7 @@ class AppSettings {
       final p = await SharedPreferences.getInstance();
       theme = MapTheme.values[(p.getInt('${_p}theme') ?? 0).clamp(0, 3)];
       buildings3d = p.getBool('${_p}b3d') ?? true;
+      buildingScale = p.getDouble('${_p}bscale') ?? 1.8;
       poiLabels = p.getBool('${_p}poi') ?? true;
       driveTilt = p.getDouble('${_p}tilt') ?? 60;
       autoZoom = p.getBool('${_p}autozoom') ?? true;
@@ -54,6 +56,7 @@ class AppSettings {
       final p = await SharedPreferences.getInstance();
       await p.setInt('${_p}theme', theme.index);
       await p.setBool('${_p}b3d', buildings3d);
+      await p.setDouble('${_p}bscale', buildingScale);
       await p.setBool('${_p}poi', poiLabels);
       await p.setDouble('${_p}tilt', driveTilt);
       await p.setBool('${_p}autozoom', autoZoom);

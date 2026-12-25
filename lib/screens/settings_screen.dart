@@ -80,6 +80,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
             value: AppSettings.buildings3d,
             onChanged: (v) => _set(() => AppSettings.buildings3d = v),
           ),
+          if (AppSettings.buildings3d)
+            ListTile(
+              leading: const Icon(Icons.height),
+              title: Text(tr('ارتفاع المباني', 'Building height')),
+              subtitle: Slider(
+                value: AppSettings.buildingScale,
+                min: 1.0,
+                max: 3.0,
+                divisions: 8,
+                label: '×${AppSettings.buildingScale.toStringAsFixed(2)}',
+                onChanged: (v) => setState(() => AppSettings.buildingScale = v),
+                onChangeEnd: (_) => AppSettings.save(),
+              ),
+            ),
           SwitchListTile(
             secondary: const Icon(Icons.storefront),
             title: Text(tr('أسماء الأماكن على الخريطة', 'Place labels on map')),
