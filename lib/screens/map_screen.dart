@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io' show Platform;
 
+import 'package:audioplayers/audioplayers.dart' show AudioPlayer, AssetSource;
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart' as geo;
 import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart';
@@ -50,6 +51,8 @@ class _MapScreenState extends State<MapScreen> {
   double _meRot = 0;
   Timer? _meAnim;
   double _lastTrimAlong = -1e9;
+  final AudioPlayer _alertPlayer = AudioPlayer();
+  DateTime _lastWrongAlert = DateTime.fromMillisecondsSinceEpoch(0);
   PointAnnotationManager? _reportLayer;
   PointAnnotationManager? _destLayer;
   final Map<String, Report> _annotationReports = {};
@@ -118,6 +121,7 @@ class _MapScreenState extends State<MapScreen> {
     _reports.removeListener(_drawReports);
     _reports.dispose();
     _voice.stop();
+    _alertPlayer.dispose();
     WakelockPlus.disable();
     super.dispose();
   }
@@ -209,13 +213,15 @@ class _MapScreenState extends State<MapScreen> {
 
     final engine = _engine;
     if (_mode == _Mode.navigating && engine != null) {
-      final prog = engine.update(here, accuracy: p.accuracy);
+      final prog = engine.update(here,
+          accuracy: p.accuracy, speed: p.speed, heading: p.heading);
       _progress = prog;
 
       if (prog.arrived) {
         _onArrived();
         return;
       }
+      if (prog.offRoute || prog.wrongWay) _wrongRoadAlert();
       if (prog.offRoute && !_rerouting) {
         _reroute(reason: 'off');
       }
@@ -230,6 +236,18 @@ class _MapScreenState extends State<MapScreen> {
     if (!first) _followCamera();
     _sendToCar();
     if (mounted) setState(() {});
+  }
+
+  /// Plays the driver's own "wrong road" recording (at most every 20 s).
+  void _wrongRoadAlert() {
+    if (_voice.muted) return;
+    final now = DateTime.now();
+    if (now.difference(_lastWrongAlert) < const Duration(seconds: 20)) return;
+    _lastWrongAlert = now;
+    _voice.stop();
+    _alertPlayer
+        .play(AssetSource('sounds/wrong_direction.m4a'))
+        .catchError((Object e) => debugPrint('alert sound: $e'));
   }
 
   /// Puts the arrow on the route, on the right-hand side of the road
@@ -700,7 +718,7 @@ class _MapScreenState extends State<MapScreen> {
         _toast(tr('طريق أسرع · يوفّر ${formatDuration(saving)}',
             'Faster route found · saves ${formatDuration(saving)}'));
       } else {
-        _voice.speak(tr('جارٍ تغيير المسار', 'Rerouting'));
+        // The wrong-road sound has already played; no extra speech.
       }
       engine.replaceRoute(best);
       CarBridge.route(best.coordinates);

@@ -19,6 +19,8 @@ class NavProgress {
   /// Direction of the road segment we are on (degrees, 0 = north).
   final double segmentBearing;
   final bool offRoute;
+  /// Driving against the route direction (e.g. the wrong way).
+  final bool wrongWay;
   final bool arrived;
 
   const NavProgress({
@@ -34,6 +36,7 @@ class NavProgress {
     required this.speedLimitKmh,
     this.segmentBearing = 0,
     required this.offRoute,
+    this.wrongWay = false,
     required this.arrived,
   });
 }
@@ -46,6 +49,7 @@ class NavigationEngine {
   NavRoute route;
   int _segment = 0;
   int _offRouteHits = 0;
+  int _wrongWayHits = 0;
   final Set<String> _spoken = {};
 
   /// Called with text to speak.
@@ -60,7 +64,8 @@ class NavigationEngine {
     _spoken.clear();
   }
 
-  NavProgress update(LatLng position, {double accuracy = 10}) {
+  NavProgress update(LatLng position,
+      {double accuracy = 10, double speed = 0, double heading = -1}) {
     final coords = route.coordinates;
     if (coords.length < 2) {
       return NavProgress(
@@ -117,6 +122,16 @@ class NavigationEngine {
       _offRouteHits = 0;
     }
     final offRoute = _offRouteHits >= 3;
+
+    // Wrong way: moving clearly against the direction of the route.
+    final segBearing = bearing(coords[bestSeg], coords[bestSeg + 1]);
+    if (speed > 3 && heading >= 0 && proj.distance < threshold) {
+      final diff = ((heading - segBearing + 540) % 360 - 180).abs();
+      _wrongWayHits = diff > 135 ? _wrongWayHits + 1 : 0;
+    } else if (speed > 3) {
+      _wrongWayHits = 0;
+    }
+    final wrongWay = _wrongWayHits >= 3;
 
     // 3. Current step = last step whose start is behind us.
     final steps = route.steps;
@@ -186,8 +201,9 @@ class NavigationEngine {
       banner: banner,
       nextStep: stepIdx + 1 < steps.length ? steps[stepIdx + 1] : null,
       speedLimitKmh: limit,
-      segmentBearing: bearing(coords[bestSeg], coords[bestSeg + 1]),
+      segmentBearing: segBearing,
       offRoute: offRoute,
+      wrongWay: wrongWay,
       arrived: remaining < 25,
     );
   }
