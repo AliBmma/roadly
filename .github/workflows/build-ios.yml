@@ -15,9 +15,13 @@ concurrency:
 jobs:
   ios:
     # iPhone build (unsigned .ipa for Sideloadly / AltStore, or sign in Xcode).
-    runs-on: macos-15-intel
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v5
+
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
 
       - uses: subosito/flutter-action@v2
         with:
