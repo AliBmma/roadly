@@ -38,6 +38,57 @@ class MarkerIcons {
     return bytes;
   }
 
+  /// Navigation arrow for "my location": points up (north); the map
+  /// rotates it to the direction of travel.
+  static Future<Uint8List> navArrow({double size = 132}) async {
+    const key = 'nav-arrow';
+    final cached = _cache[key];
+    if (cached != null) return cached;
+
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    final s = size;
+    Path arrow() => Path()
+      ..moveTo(s * 0.50, s * 0.10) // tip
+      ..lineTo(s * 0.80, s * 0.84)
+      ..lineTo(s * 0.50, s * 0.68)
+      ..lineTo(s * 0.20, s * 0.84)
+      ..close();
+
+    // Soft shadow
+    canvas.drawPath(
+      arrow().shift(Offset(0, s * 0.03)),
+      Paint()
+        ..color = const Color(0x66000000)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5),
+    );
+    // White outline
+    canvas.drawPath(
+      arrow(),
+      Paint()
+        ..color = Colors.white
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = s * 0.075
+        ..strokeJoin = StrokeJoin.round,
+    );
+    // Blue body with a lighter left half for a 3D look
+    canvas.drawPath(arrow(), Paint()..color = const Color(0xFF1E6FE0));
+    canvas.drawPath(
+      Path()
+        ..moveTo(s * 0.50, s * 0.10)
+        ..lineTo(s * 0.50, s * 0.68)
+        ..lineTo(s * 0.20, s * 0.84)
+        ..close(),
+      Paint()..color = const Color(0xFF4A9BFF),
+    );
+
+    final image = await recorder.endRecording().toImage(s.toInt(), s.toInt());
+    final data = await image.toByteData(format: ui.ImageByteFormat.png);
+    final bytes = data!.buffer.asUint8List();
+    _cache[key] = bytes;
+    return bytes;
+  }
+
   /// Destination flag pin.
   static Future<Uint8List> destination() =>
       emojiPin('🏁', 0xFF33CCFF, size: 104);

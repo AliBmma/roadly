@@ -171,11 +171,19 @@ class _MapScreenState extends State<MapScreen> {
   Future<void> _enablePuck() async {
     final map = _map;
     if (map == null) return;
+    final arrow = await MarkerIcons.navArrow();
     await map.location.updateSettings(LocationComponentSettings(
       enabled: true,
-      pulsingEnabled: true,
+      pulsingEnabled: false,
       puckBearingEnabled: true,
+      // Direction of travel from GPS (works while driving).
       puckBearing: PuckBearing.COURSE,
+      locationPuck: LocationPuck(
+        locationPuck2D: LocationPuck2D(
+          topImage: arrow,
+          bearingImage: arrow,
+        ),
+      ),
     ));
   }
 

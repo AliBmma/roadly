@@ -41,7 +41,9 @@ import com.mapbox.maps.extension.style.sources.addSource
 import com.mapbox.maps.extension.style.sources.generated.GeoJsonSource
 import com.mapbox.maps.extension.style.sources.generated.geoJsonSource
 import com.mapbox.maps.extension.style.sources.getSourceAs
-import com.mapbox.maps.plugin.locationcomponent.createDefault2DPuck
+import com.mapbox.maps.ImageHolder
+import com.mapbox.maps.plugin.LocationPuck2D
+import com.mapbox.maps.plugin.PuckBearing
 import com.mapbox.maps.plugin.locationcomponent.location
 import java.util.TimeZone
 import kotlin.math.roundToInt
@@ -87,7 +89,11 @@ class TaizNavScreen(
             mapSurface.location.updateSettings {
                 enabled = true
                 puckBearingEnabled = true
-                locationPuck = createDefault2DPuck(withBearing = true)
+                puckBearing = PuckBearing.COURSE
+                locationPuck = LocationPuck2D(
+                    topImage = ImageHolder.from(R.drawable.car_puck),
+                    bearingImage = ImageHolder.from(R.drawable.car_puck),
+                )
             }
             @Suppress("DEPRECATION")
             mapSurface.getMapboxMap().loadStyle(Style.STANDARD) { loaded ->

@@ -162,7 +162,11 @@ class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate {
     let mv = MapView(frame: window.bounds, mapInitOptions: MapInitOptions())
     mv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     mv.ornaments.options.scaleBar.visibility = .hidden
-    mv.location.options.puckType = .puck2D(.makeDefault(showBearing: true))
+    let arrow = UIImage(systemName: "location.north.fill")?
+      .withTintColor(UIColor(red: 0.12, green: 0.44, blue: 0.88, alpha: 1), renderingMode: .alwaysOriginal)
+    mv.location.options.puckType = .puck2D(Puck2DConfiguration(topImage: arrow, bearingImage: arrow))
+    mv.location.options.puckBearing = .course
+    mv.location.options.puckBearingEnabled = true
     let vc = UIViewController()
     vc.view = mv
     window.rootViewController = vc
