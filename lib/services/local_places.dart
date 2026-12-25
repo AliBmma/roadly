@@ -15,8 +15,9 @@ class LocalPlace {
   final String area; // neighbourhood, e.g. المنصور
   final List<String> nameTokens; // normalised name words (+ alternatives)
   final List<String> extraTokens; // type words + area
+  final List<String> latinTokens; // Arabic names in Latin letters (khld)
   const LocalPlace(this.nameAr, this.nameEn, this.location, this.kind,
-      this.area, this.nameTokens, this.extraTokens);
+      this.area, this.nameTokens, this.extraTokens, this.latinTokens);
 
   String get displayName => nameAr.isNotEmpty ? nameAr : nameEn;
 }
@@ -36,16 +37,29 @@ List<LocalPlace> _parse(String raw) {
     String at(int i) => r.length > i ? (r[i] ?? '').toString() : '';
     final ar = at(0), en = at(1), kind = at(4), alt = at(5), area = at(6);
     final names = normalizeSearch('$ar $en $alt');
+    final nameToks = _tokens(names);
+    // English words for Arabic place words ("مجمع سكني" → complex residential).
+    final english = StringBuffer();
+    final latin = <String>{};
+    for (final t in nameToks) {
+      final enWords = arabicToEnglishWords[t];
+      if (enWords != null) english.write(' $enWords');
+      if (!isLatinWord(t)) {
+        final sk = arabicSkeleton(t);
+        if (sk.length >= 2) latin.add(sk);
+      }
+    }
     final extra = normalizeSearch(
-        '${kindLabelAr(kind)} ${kindSynonymsAr(kind)} ${kind.replaceAll(RegExp('[=_]'), ' ')} $area');
+        '${kindLabelAr(kind)} ${kindSynonymsAr(kind)} ${kind.replaceAll(RegExp('[=_]'), ' ')} $area$english');
     out.add(LocalPlace(
       ar,
       en,
       LatLng((r[2] as num).toDouble(), (r[3] as num).toDouble()),
       kind,
       area,
-      _tokens(names),
+      nameToks,
       _tokens(extra),
+      latin.toList(),
     ));
   }
   return out;
@@ -139,7 +153,14 @@ class LocalPlaces {
       var nameHits = 0;
       var score = 0.0;
       for (final w in words) {
-        final s = _wordScore(w, p.nameTokens, fuzzy: fuzzy);
+        var s = _wordScore(w, p.nameTokens, fuzzy: fuzzy);
+        // English letters typed for an Arabic-only name (Khiloud → خلود).
+        if (s == 0 && isLatinWord(w)) {
+          final sk = latinSkeleton(w);
+          if (sk.length >= 2) {
+            s = _wordScore(sk, p.latinTokens, fuzzy: fuzzy) * 0.8;
+          }
+        }
         if (s > 0) {
           matched++;
           nameHits++;

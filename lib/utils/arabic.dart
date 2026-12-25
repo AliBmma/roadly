@@ -152,3 +152,94 @@ String kindSynonymsAr(String kind) {
   };
   return syn[v] ?? '';
 }
+
+const _arToLatin = {
+  'ب': 'b', 'ت': 't', 'ث': 't', 'ج': 'j', 'ح': 'h', 'خ': 'kh', 'د': 'd',
+  'ذ': 'z', 'ر': 'r', 'ز': 'z', 'س': 's', 'ش': 'sh', 'ص': 's', 'ض': 'd',
+  'ط': 't', 'ظ': 'z', 'غ': 'gh', 'ف': 'f', 'ق': 'k', 'ك': 'k', 'ل': 'l',
+  'م': 'm', 'ن': 'n', 'ه': 'h', 'گ': 'g', 'چ': 'ch', 'پ': 'p', 'ڤ': 'v',
+  // vowels / weak letters are dropped: ا و ي ى ء ع
+};
+
+String _collapse(String s) {
+  final b = StringBuffer();
+  for (var i = 0; i < s.length; i++) {
+    if (i == 0 || s[i] != s[i - 1]) b.write(s[i]);
+  }
+  return b.toString();
+}
+
+/// Consonant "skeleton" of an Arabic word in Latin letters, so that
+/// English spellings match: خلود → khld, and "Khiloud" → khld too.
+String arabicSkeleton(String normalizedWord) {
+  var w = normalizedWord;
+  if (w.endsWith('ه')) w = w.substring(0, w.length - 1); // ة/ه ending ≈ "a"
+  final b = StringBuffer();
+  for (final ch in w.split('')) {
+    b.write(_arToLatin[ch] ?? '');
+  }
+  return _collapse(b.toString());
+}
+
+/// Same skeleton for a word typed in Latin letters.
+String latinSkeleton(String word) {
+  var w = word.toLowerCase().replaceAll(RegExp('[^a-z]'), '');
+  if (w.startsWith('al') && w.length > 4) w = w.substring(2); // Al-
+  if (w.startsWith('el') && w.length > 4) w = w.substring(2);
+  w = w
+      .replaceAll('th', 't')
+      .replaceAll('dh', 'z')
+      .replaceAll('q', 'k')
+      .replaceAll('c', 'k')
+      .replaceAll('x', 'ks')
+      .replaceAll('kk', 'k')
+      .replaceAll('ch', 'ch');
+  if (w.endsWith('h') && !w.endsWith('kh') && !w.endsWith('sh') && !w.endsWith('gh')) {
+    w = w.substring(0, w.length - 1);
+  }
+  w = w.replaceAll(RegExp('[aeiouwy]'), '');
+  return _collapse(w);
+}
+
+bool isLatinWord(String w) => RegExp('[a-z]').hasMatch(w);
+
+/// English words for common Arabic place words, so "Apartment Complex",
+/// "Hospital", "Mosque"... find Arabic-only names.
+const arabicToEnglishWords = {
+  'مجمع': 'complex compound',
+  'سكني': 'residential apartment apartments housing',
+  'شقق': 'apartments flats',
+  'مستشفي': 'hospital',
+  'جامع': 'mosque',
+  'مسجد': 'mosque',
+  'حسينيه': 'husseiniya',
+  'مدرسه': 'school',
+  'ثانويه': 'secondary high school',
+  'جامعه': 'university',
+  'كليه': 'college',
+  'سوق': 'market souq',
+  'شارع': 'street st road',
+  'جسر': 'bridge',
+  'حي': 'district hay neighborhood',
+  'مطعم': 'restaurant',
+  'فندق': 'hotel',
+  'صيدليه': 'pharmacy',
+  'مول': 'mall',
+  'حديقه': 'park garden',
+  'ساحه': 'square',
+  'مركز': 'center centre',
+  'شركه': 'company',
+  'مصرف': 'bank',
+  'بنك': 'bank',
+  'مطار': 'airport',
+  'محطه': 'station',
+  'عماره': 'building',
+  'بنايه': 'building',
+  'برج': 'tower',
+  'مقهي': 'cafe coffee',
+  'كافيه': 'cafe coffee',
+  'ملعب': 'stadium',
+  'نادي': 'club',
+  'وزاره': 'ministry',
+  'دائره': 'office department',
+};
