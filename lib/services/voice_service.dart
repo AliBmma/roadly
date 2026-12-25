@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io' show Platform;
 
 import 'package:flutter_tts/flutter_tts.dart';
@@ -9,6 +10,28 @@ class VoiceService {
   final FlutterTts _tts = FlutterTts();
   bool muted = false;
   bool _ready = false;
+
+  // While an alert sound plays, directions wait and are spoken after it.
+  bool _holding = false;
+  String? _pending;
+  Timer? _holdTimeout;
+
+  /// Pauses directions (e.g. while the wrong-road sound plays).
+  void hold({Duration max = const Duration(seconds: 5)}) {
+    _holding = true;
+    _holdTimeout?.cancel();
+    _holdTimeout = Timer(max, release); // safety: never block for long
+  }
+
+  /// Resumes directions and speaks the latest one that was waiting.
+  void release() {
+    _holdTimeout?.cancel();
+    if (!_holding) return;
+    _holding = false;
+    final next = _pending;
+    _pending = null;
+    if (next != null) speak(next);
+  }
 
   Future<void> init() async {
     try {
@@ -36,6 +59,10 @@ class VoiceService {
 
   Future<void> speak(String text) async {
     if (muted || text.isEmpty) return;
+    if (_holding) {
+      _pending = text; // keep only the newest instruction
+      return;
+    }
     if (!_ready) await init();
     try {
       await _tts.stop();

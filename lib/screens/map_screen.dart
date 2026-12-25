@@ -244,10 +244,15 @@ class _MapScreenState extends State<MapScreen> {
     final now = DateTime.now();
     if (now.difference(_lastWrongAlert) < const Duration(seconds: 20)) return;
     _lastWrongAlert = now;
+    // Stop any direction being spoken, hold new ones until the alert ends.
     _voice.stop();
-    _alertPlayer
-        .play(AssetSource('sounds/wrong_direction.m4a'))
-        .catchError((Object e) => debugPrint('alert sound: $e'));
+    _voice.hold();
+    _alertPlayer.onPlayerComplete.first.then((_) => _voice.release());
+    _alertPlayer.play(AssetSource('sounds/wrong_direction.m4a')).catchError(
+        (Object e) {
+      debugPrint('alert sound: $e');
+      _voice.release();
+    });
   }
 
   /// Puts the arrow on the route, on the right-hand side of the road
