@@ -470,12 +470,20 @@ class _MapScreenState extends State<MapScreen> {
     await map.compass.updateSettings(CompassSettings(enabled: false));
     _routeLayer = await map.annotations.createPolylineAnnotationManager();
     _routeLayerB = await map.annotations.createPolylineAnnotationManager();
+    // Full brightness: the 3D map's light (dusk/night) must not darken
+    // the route colour the driver picked.
+    for (final l in [_routeLayer!, _routeLayerB!]) {
+      await l.setLineEmissiveStrength(1.0);
+    }
     _destLayer = await map.annotations.createPointAnnotationManager();
     _reportLayer = await map.annotations.createPointAnnotationManager();
     _meLayer = await map.annotations.createPointAnnotationManager();
     await _meLayer!.setIconRotationAlignment(IconRotationAlignment.MAP);
     await _meLayer!.setIconPitchAlignment(IconPitchAlignment.MAP);
     await _meLayer!.setIconAllowOverlap(true);
+    await _meLayer!.setIconEmissiveStrength(1.0);
+    await _destLayer!.setIconEmissiveStrength(1.0);
+    await _reportLayer!.setIconEmissiveStrength(1.0);
     // Tap a place or area name on the map to drive there.
     map.addInteraction(TapInteraction(StandardPOIs(), (feature, ctx) {
       _onPlaceTapped(feature.name, feature.geometry, ctx);
@@ -711,7 +719,7 @@ class _MapScreenState extends State<MapScreen> {
         lineColor: AppSettings.routeColor,
         lineWidth: 10,
         lineBorderColor: _darker(AppSettings.routeColor),
-        lineBorderWidth: 2,
+        lineBorderWidth: 1.2,
         lineJoin: LineJoin.ROUND,
       ));
     }
@@ -754,8 +762,8 @@ class _MapScreenState extends State<MapScreen> {
 
   static int _darker(int argb) {
     final c = Color(argb);
-    return Color.fromARGB(255, (c.r * 255 * 0.55).round(),
-            (c.g * 255 * 0.55).round(), (c.b * 255 * 0.55).round())
+    return Color.fromARGB(255, (c.r * 255 * 0.8).round(),
+            (c.g * 255 * 0.8).round(), (c.b * 255 * 0.8).round())
         .toARGB32();
   }
 
