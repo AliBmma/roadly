@@ -61,29 +61,48 @@ def overture():
         print(f"Overture release {ver}")
         con = duckdb.connect()
         con.execute("INSTALL httpfs; LOAD httpfs; SET s3_region='us-west-2';")
-        rows = con.execute(f"""
-            SELECT to_json(names) AS names, to_json(categories) AS cats,
-                   (bbox.ymin + bbox.ymax) / 2 AS lat, (bbox.xmin + bbox.xmax) / 2 AS lng,
-                   confidence
+        # Select every column except the geometry blob; the schema changes
+        # between Overture releases, so fields are read by name below.
+        cur = con.execute(f"""
+            SELECT * EXCLUDE (geometry)
             FROM read_parquet('s3://overturemaps-us-west-2/release/{ver}/theme=places/type=place/*',
-                              hive_partitioning=1)
+                              hive_partitioning=1, union_by_name=true)
             WHERE bbox.xmin BETWEEN {W} AND {E} AND bbox.ymin BETWEEN {S} AND {N}
-        """).fetchall()
+        """)
+        cols = [d[0] for d in cur.description]
         out = []
-        for names_j, cats_j, lat, lng, conf in rows:
-            names = json.loads(names_j) if names_j else {}
-            cats = json.loads(cats_j) if cats_j else {}
-            primary = (names or {}).get("primary") or ""
-            common = (names or {}).get("common") or {}
-            if isinstance(common, list):  # older encodings: list of {key, value}
+        for row in cur.fetchall():
+            r = dict(zip(cols, row))
+            names = r.get("names") or {}
+            bbox = r.get("bbox") or {}
+            try:
+                lat = (bbox["ymin"] + bbox["ymax"]) / 2
+                lng = (bbox["xmin"] + bbox["xmax"]) / 2
+            except Exception:  # noqa: BLE001
+                continue
+            primary = names.get("primary") or ""
+            common = names.get("common") or {}
+            if isinstance(common, list):
                 common = {c.get("key"): c.get("value") for c in common if isinstance(c, dict)}
+            elif not isinstance(common, dict):
+                common = {}
             ar = common.get("ar") or (primary if ARABIC.search(primary) else "")
             en = common.get("en") or ("" if ARABIC.search(primary) else primary)
             if not ar and not en:
                 continue
-            cat = (cats or {}).get("primary") or ""
+            cat = ""
+            for key in ("basic_category", "categories", "taxonomy"):
+                v = r.get(key)
+                if isinstance(v, str) and v:
+                    cat = v
+                    break
+                if isinstance(v, dict) and (v.get("primary") or v.get("category")):
+                    cat = v.get("primary") or v.get("category")
+                    break
+            conf = r.get("confidence")
             out.append({"ar": ar, "en": en, "alt": "", "kind": f"overture={cat}" if cat else "",
-                        "lat": round(lat, 6), "lng": round(lng, 6), "conf": conf,
+                        "lat": round(lat, 6), "lng": round(lng, 6),
+                        "conf": float(conf) if conf is not None else None,
                         "source": "Overture Maps"})
         print(f"Overture: {len(out)} places")
         return out
