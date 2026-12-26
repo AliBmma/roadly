@@ -68,41 +68,21 @@ class _SplashScreenState extends State<SplashScreen>
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     ScaleTransition(
-                      scale: Tween(begin: 0.7, end: 1.0).animate(logo),
+                      scale: Tween(begin: 0.8, end: 1.0).animate(logo),
                       child: FadeTransition(
                         opacity: logo,
-                        child: Container(
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(30),
-                            boxShadow: const [
-                              BoxShadow(
-                                color: Color(0x332F80ED),
-                                blurRadius: 30,
-                                offset: Offset(0, 12),
-                              ),
-                            ],
-                          ),
-                          child: Image.asset('assets/icon/logo.png',
-                              width: 120, height: 120),
-                        ),
+                        child: Image.asset('assets/icon/logo.png', width: 230),
                       ),
                     ),
-                    const SizedBox(height: 26),
+                    const SizedBox(height: 18),
                     FadeTransition(
                       opacity: name,
-                      child: SlideTransition(
-                        position: Tween(
-                                begin: const Offset(0, 0.25), end: Offset.zero)
-                            .animate(name),
-                        child: const Text(
-                          'ودّيني',
-                          textDirection: TextDirection.rtl,
-                          style: TextStyle(
-                            fontSize: 46,
-                            fontWeight: FontWeight.w800,
-                            color: Color(0xFF14213D),
-                            height: 1.1,
-                          ),
+                      child: Container(
+                        width: 46,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFDB727),
+                          borderRadius: BorderRadius.circular(2),
                         ),
                       ),
                     ),
@@ -112,7 +92,7 @@ class _SplashScreenState extends State<SplashScreen>
                       child: Text(
                         tr('دليلك في شوارع بغداد', 'Waddini · your way around Baghdad'),
                         style: const TextStyle(
-                            fontSize: 16, color: Color(0xFF6B7280)),
+                            fontSize: 16, color: Color(0xFF0A4F4A)),
                       ),
                     ),
                   ],

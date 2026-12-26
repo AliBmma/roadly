@@ -527,7 +527,7 @@ class _MapScreenState extends State<MapScreen> {
               FilledButton.icon(
                 style: FilledButton.styleFrom(
                   backgroundColor: kBrand,
-                  foregroundColor: Colors.black,
+                  foregroundColor: Colors.white,
                   padding: const EdgeInsets.symmetric(vertical: 14),
                 ),
                 onPressed: () => Navigator.of(context).pop(true),
@@ -1490,7 +1490,7 @@ class _MapScreenState extends State<MapScreen> {
                     FilledButton.icon(
                       style: FilledButton.styleFrom(
                         backgroundColor: kBrand,
-                        foregroundColor: Colors.black,
+                        foregroundColor: Colors.white,
                         padding: const EdgeInsets.symmetric(vertical: 16),
                         textStyle: const TextStyle(
                             fontSize: 18, fontWeight: FontWeight.w800),
