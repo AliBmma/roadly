@@ -351,7 +351,7 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   // ---- 3D car (Mapbox model layer with Taiz's own low-poly car) ----
-  static const _carModel = 'taiz-car-model';
+  static const _carModel = 'asset://assets/models/taiz_car.glb';
   static const _carSource = 'taiz-car-src';
   static const _carLayer = 'taiz-car-3d';
   bool _car3dReady = false;
@@ -364,12 +364,12 @@ class _MapScreenState extends State<MapScreen> {
     ['exponential', 2],
     ['zoom'],
     10,
-    ['literal', [340, 340, 340]],
+    ['literal', [190, 190, 190]],
     20,
-    ['literal', [0.33, 0.33, 0.33]],
+    ['literal', [0.19, 0.19, 0.19]],
   ];
   static const String _carScaleExpression =
-      '["interpolate",["exponential",2],["zoom"],10,["literal",[340,340,340]],20,["literal",[0.33,0.33,0.33]]]';
+      '["interpolate",["exponential",2],["zoom"],10,["literal",[190,190,190]],20,["literal",[0.19,0.19,0.19]]]';
 
   String _carGeoJson(LatLng p) => '{"type":"Feature","geometry":{"type":"Point",'
       '"coordinates":[${p.lng},${p.lat}]},"properties":{}}';
@@ -378,12 +378,6 @@ class _MapScreenState extends State<MapScreen> {
     final style = _map?.style;
     if (style == null || _car3dReady) return;
     try {
-      try {
-        await style.addStyleModel(
-            _carModel, 'asset://assets/models/taiz_car.glb');
-      } catch (_) {
-        // Already added earlier in this session: fine.
-      }
       if (!await style.styleSourceExists(_carSource)) {
         await style.addSource(
             GeoJsonSource(id: _carSource, data: _carGeoJson(at)));
@@ -394,6 +388,7 @@ class _MapScreenState extends State<MapScreen> {
       await style.addLayer(ModelLayer(
         id: _carLayer,
         sourceId: _carSource,
+        // Local Flutter assets must be referenced directly by their URI.
         modelId: _carModel,
         modelType: ModelType.COMMON_3D,
         modelRotation: [0, 0, rot], // model faces north; rotate to the road
