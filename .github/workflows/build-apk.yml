@@ -64,7 +64,7 @@ jobs:
             --dart-define=SUPABASE_URL="$SUPABASE_URL" \
             --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
           cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk waddini-arm64.apk
-          ls -la taiz*.apk
+          ls -la waddini*.apk
 
       - uses: actions/upload-artifact@v4
         with:

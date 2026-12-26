@@ -188,19 +188,31 @@ class _MapScreenState extends State<MapScreen> {
   Future<void> _enablePuck() async {
     final map = _map;
     if (map == null) return;
-    final arrow = await _vehicleImage();
+    final car = AppSettings.vehicle == Vehicle.car;
+    final arrow = car ? null : await _vehicleImage();
     await map.location.updateSettings(LocationComponentSettings(
       enabled: true,
       pulsingEnabled: false,
       puckBearingEnabled: true,
       // Direction of travel from GPS (works while driving).
       puckBearing: PuckBearing.COURSE,
-      locationPuck: LocationPuck(
-        locationPuck2D: LocationPuck2D(
-          topImage: arrow,
-          bearingImage: arrow,
-        ),
-      ),
+      locationPuck: car
+          // Real 3D car on the map (same model as during a trip).
+          ? LocationPuck(
+              locationPuck3D: LocationPuck3D(
+                modelUri: 'asset://assets/models/taiz_car.glb',
+                modelRotation: [0, 0, 0], // model faces north
+                modelScaleExpression: _carScaleExpression,
+                modelCastShadows: true,
+                modelEmissiveStrength: 0.6,
+              ),
+            )
+          : LocationPuck(
+              locationPuck2D: LocationPuck2D(
+                topImage: arrow,
+                bearingImage: arrow,
+              ),
+            ),
     ));
   }
 
@@ -343,6 +355,19 @@ class _MapScreenState extends State<MapScreen> {
   static const _carLayer = 'taiz-car-3d';
   bool _car3dReady = false;
 
+  // About the same size on screen at any zoom (shared by both 3D cars).
+  static const List<Object> _carScaleList = [
+    'interpolate',
+    ['exponential', 2],
+    ['zoom'],
+    14,
+    ['literal', [36, 36, 36]],
+    20,
+    ['literal', [0.56, 0.56, 0.56]],
+  ];
+  static const String _carScaleExpression =
+      '["interpolate",["exponential",2],["zoom"],14,["literal",[36,36,36]],20,["literal",[0.56,0.56,0.56]]]';
+
   String _carGeoJson(LatLng p) => '{"type":"Feature","geometry":{"type":"Point",'
       '"coordinates":[${p.lng},${p.lat}]},"properties":{}}';
 
@@ -366,15 +391,7 @@ class _MapScreenState extends State<MapScreen> {
         modelType: ModelType.COMMON_3D,
         modelRotation: [0, 0, rot], // model faces north; rotate to the road
         // About the same size on screen at any zoom.
-        modelScaleExpression: [
-          'interpolate',
-          ['exponential', 2],
-          ['zoom'],
-          14,
-          ['literal', [36, 36, 36]],
-          20,
-          ['literal', [0.56, 0.56, 0.56]],
-        ],
+        modelScaleExpression: _carScaleList,
         modelCastShadows: true,
         modelEmissiveStrength: 0.6,
       ));
