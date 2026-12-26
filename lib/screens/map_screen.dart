@@ -637,6 +637,7 @@ class _MapScreenState extends State<MapScreen> {
       }
     }
     await _applyBuildings(style, preset);
+    await _applyTraffic(style);
   }
 
   /// 3D buildings from Mapbox Streets, with heights scaled up for a more
@@ -674,6 +675,56 @@ class _MapScreenState extends State<MapScreen> {
       ));
     } catch (e) {
       debugPrint('extra buildings: $e');
+    }
+  }
+
+  /// Live traffic (Mapbox Traffic v1) coloured on every road.
+  Future<void> _applyTraffic(StyleManager style) async {
+    const srcId = 'waddini-traffic-src';
+    const layerId = 'waddini-traffic';
+    try {
+      if (await style.styleLayerExists(layerId)) {
+        await style.removeStyleLayer(layerId);
+      }
+      if (!AppSettings.traffic) return;
+      if (!await style.styleSourceExists(srcId)) {
+        await style.addSource(VectorSource(
+            id: srcId, url: 'mapbox://mapbox.mapbox-traffic-v1'));
+      }
+      await style.addLayer(LineLayer(
+        id: layerId,
+        sourceId: srcId,
+        sourceLayer: 'traffic',
+        minZoom: 9,
+        slot: 'middle',
+        lineCap: LineCap.ROUND,
+        lineJoin: LineJoin.ROUND,
+        lineColorExpression: [
+          'match',
+          ['get', 'congestion'],
+          'low', '#2ECC71',
+          'moderate', '#F5B800',
+          'heavy', '#FF4D4D',
+          'severe', '#B0123B',
+          '#2ECC71',
+        ],
+        // Two-way roads: each direction on its own side.
+        lineOffsetExpression: [
+          'interpolate', ['linear'], ['zoom'],
+          12, 0.8,
+          18, 4.0,
+        ],
+        lineWidthExpression: [
+          'interpolate', ['linear'], ['zoom'],
+          10, 1.2,
+          14, 2.5,
+          18, 6.0,
+        ],
+        lineOpacity: 0.85,
+        lineEmissiveStrength: 1.0,
+      ));
+    } catch (e) {
+      debugPrint('traffic: $e');
     }
   }
 
@@ -1428,6 +1479,23 @@ class _MapScreenState extends State<MapScreen> {
             bottom: nav ? 200 : (_mode == _Mode.preview ? 300 : 36),
             child: Column(
               children: [
+                if (!nav) ...[
+                  FloatingActionButton.small(
+                    heroTag: 'traffic',
+                    backgroundColor:
+                        AppSettings.traffic ? const Color(0xFF2ECC71) : Colors.white,
+                    tooltip: tr('الزحام', 'Traffic'),
+                    onPressed: () {
+                      AppSettings.traffic = !AppSettings.traffic;
+                      AppSettings.save();
+                      if (_map != null) _applyTraffic(_map!.style);
+                      setState(() {});
+                    },
+                    child: Icon(Icons.traffic,
+                        color: AppSettings.traffic ? Colors.white : Colors.black87),
+                  ),
+                  const SizedBox(height: 12),
+                ],
                 if (!nav && (!_following || _mode == _Mode.preview))
                   FloatingActionButton.small(
                     heroTag: 'recenter',

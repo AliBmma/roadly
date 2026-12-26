@@ -161,6 +161,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
           SwitchListTile(
+            secondary: const Icon(Icons.traffic),
+            title: Text(tr('الزحام المباشر', 'Live traffic')),
+            subtitle: Text(tr('أخضر سالك · أصفر متوسط · أحمر شديد',
+                'Green clear · yellow moderate · red heavy')),
+            value: AppSettings.traffic,
+            onChanged: (v) => _set(() => AppSettings.traffic = v),
+          ),
+          SwitchListTile(
             secondary: const Icon(Icons.location_city),
             title: Text(tr('مبانٍ ثلاثية الأبعاد', '3D buildings')),
             subtitle: Text(tr('المباني والمعالم بشكل مجسّم أثناء القيادة',
