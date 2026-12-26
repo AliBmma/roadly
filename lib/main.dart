@@ -35,7 +35,7 @@ class TaizApp extends StatelessWidget {
     return ValueListenableBuilder<bool>(
       valueListenable: L10n.arabic,
       builder: (context, arabic, _) => MaterialApp(
-        title: 'Taiz',
+        title: arabic ? 'ودّيني' : 'Waddini',
         debugShowCheckedModeBanner: false,
         locale: arabic ? const Locale('ar') : const Locale('en'),
         supportedLocales: const [Locale('ar'), Locale('en')],

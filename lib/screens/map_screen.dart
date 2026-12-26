@@ -3,7 +3,6 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:io' show Platform;
 
-import 'package:audioplayers/audioplayers.dart' show AudioPlayer, AssetSource;
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart' as geo;
 import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart';
@@ -57,7 +56,6 @@ class _MapScreenState extends State<MapScreen> {
   double _lastTrimAlong = -1e9;
   LatLng? _drivePoint; // where the car is drawn on the road (no side offset)
   double _driveBearing = 0;
-  final AudioPlayer _alertPlayer = AudioPlayer();
   DateTime _lastWrongAlert = DateTime.fromMillisecondsSinceEpoch(0);
   PointAnnotationManager? _reportLayer;
   PointAnnotationManager? _destLayer;
@@ -130,7 +128,6 @@ class _MapScreenState extends State<MapScreen> {
     AppSettings.changes.removeListener(_onSettingsChanged);
     _reports.dispose();
     _voice.stop();
-    _alertPlayer.dispose();
     WakelockPlus.disable();
     super.dispose();
   }
@@ -176,7 +173,7 @@ class _MapScreenState extends State<MapScreen> {
       intervalDuration: const Duration(seconds: 1),
       foregroundNotificationConfig: background
           ? const geo.ForegroundNotificationConfig(
-              notificationTitle: 'Taiz',
+              notificationTitle: 'ودّيني · Waddini',
               notificationText: 'الملاحة تعمل · Navigation running',
               notificationChannelName: 'Navigation',
               enableWakeLock: true,
@@ -264,15 +261,9 @@ class _MapScreenState extends State<MapScreen> {
     final now = DateTime.now();
     if (now.difference(_lastWrongAlert) < const Duration(seconds: 20)) return;
     _lastWrongAlert = now;
-    // Stop any direction being spoken, hold new ones until the alert ends.
-    _voice.stop();
-    _voice.hold();
-    _alertPlayer.onPlayerComplete.first.then((_) => _voice.release());
-    _alertPlayer.play(AssetSource('sounds/wrong_direction.m4a')).catchError(
-        (Object e) {
-      debugPrint('alert sound: $e');
-      _voice.release();
-    });
+    // Spoken alert; the new route's first instruction follows it.
+    _voice.speak(tr('انتبه، أنت على طريق غير صحيح. جارٍ تغيير المسار',
+        'Wrong road. Finding a new route.'));
   }
 
   /// Puts the arrow on the route, on the right-hand side of the road

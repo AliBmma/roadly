@@ -12,7 +12,7 @@ manifest = root / "android/app/src/main/AndroidManifest.xml"
 if not manifest.exists():
     sys.exit("android/ folder missing - run: flutter create --platforms=android .")
 
-m = manifest.read_text()
+m = manifest.read_text(encoding='utf-8')
 
 perms = [
     "android.permission.INTERNET",
@@ -35,7 +35,7 @@ if "TTS_SERVICE" not in m:
     else:
         m = m.replace("</manifest>", "    <queries>\n        " + tts + "\n    </queries>\n</manifest>", 1)
 
-m = re.sub(r'android:label="[^"]*"', 'android:label="Taiz"', m, count=1)
+m = re.sub(r'android:label="[^"]*"', 'android:label="ودّيني"', m, count=1)
 
 # --- Android Auto -----------------------------------------------------------
 car_perm = "androidx.car.app.NAVIGATION_TEMPLATES"
@@ -59,7 +59,7 @@ if "TaizCarAppService" not in m:
         </service>
     </application>"""
     m = m.replace("</application>", car_app, 1)
-manifest.write_text(m)
+manifest.write_text(m, encoding='utf-8')
 
 # Native Kotlin code + resources for the car screen.
 overlay = root / "android_overlay"

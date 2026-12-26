@@ -43,7 +43,9 @@ jobs:
           python3 tool/merge_open_places.py
 
       - name: Install packages
-        run: flutter pub get
+        run: |
+          flutter pub get
+          dart run flutter_launcher_icons || echo "::warning::app icon step failed"
 
       - name: Build release APK
         env:

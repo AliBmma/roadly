@@ -222,8 +222,8 @@ class TaizNavScreen(
             builder.setActionStrip(ActionStrip.Builder().addAction(info).build())
             builder.setNavigationInfo(
                 MessageInfo.Builder(
-                    if (CarBridge.arabic) "ابدأ رحلة في تطبيق Taiz على هاتفك"
-                    else "Start a trip in Taiz on your phone"
+                    if (CarBridge.arabic) "ابدأ رحلة في تطبيق ودّيني على هاتفك"
+                    else "Start a trip in Waddini on your phone"
                 ).build()
             )
         }

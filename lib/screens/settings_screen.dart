@@ -239,7 +239,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           const SizedBox(height: 30),
           Center(
-            child: Text('Taiz · Ai Cell',
+            child: Text('ودّيني · Waddini · Ai Cell',
                 style: TextStyle(color: Colors.grey[500], fontSize: 12)),
           ),
           const SizedBox(height: 30),

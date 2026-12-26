@@ -21,15 +21,15 @@ plist_path = ios / "Runner/Info.plist"
 with open(plist_path, "rb") as f:
     p = plistlib.load(f)
 
-p["CFBundleDisplayName"] = "Taiz"
+p["CFBundleDisplayName"] = "ودّيني"
 p["CFBundleDevelopmentRegion"] = "ar"
 p["CFBundleLocalizations"] = ["ar", "en"]
 p["NSLocationWhenInUseUsageDescription"] = (
-    "يستخدم Taiz موقعك لعرض الطريق وتوجيهك أثناء القيادة. "
-    "Taiz uses your location for turn-by-turn navigation.")
+    "يستخدم ودّيني موقعك لعرض الطريق وتوجيهك أثناء القيادة. "
+    "Waddini uses your location for turn-by-turn navigation.")
 p["NSLocationAlwaysAndWhenInUseUsageDescription"] = (
-    "يستمر Taiz بتوجيهك عندما تكون الشاشة مقفلة أو أثناء استخدام CarPlay. "
-    "Taiz keeps guiding you while the screen is locked or in CarPlay.")
+    "يستمر ودّيني بتوجيهك عندما تكون الشاشة مقفلة أو أثناء استخدام CarPlay. "
+    "Waddini keeps guiding you while the screen is locked or in CarPlay.")
 modes = set(p.get("UIBackgroundModes", []))
 modes.update(["location", "audio"])
 p["UIBackgroundModes"] = sorted(modes)
