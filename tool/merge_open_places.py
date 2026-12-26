@@ -20,6 +20,7 @@ import pathlib
 import re
 import subprocess
 import sys
+import urllib.parse
 import urllib.request
 import zipfile
 
@@ -144,65 +145,48 @@ def geonames():
 # ----------------------------------------------------------------------------- buildings
 
 def overture_buildings():
-    """Building footprints (OSM + Microsoft + Google Open Buildings via Overture)
-    around the places listed in tool/building_areas.json, for 3D in the app."""
+    """Fresh OpenStreetMap buildings (edited in the last 120 days) around the
+    places in tool/building_areas.json. Mapbox takes weeks to pick up new OSM
+    edits, so the app draws these itself in 3D right away."""
+    import datetime  # noqa: PLC0415
     out_path = ROOT / "assets/buildings/extra.geojson"
+    feats = []
     try:
         areas = json.loads((ROOT / "tool/building_areas.json").read_text())
     except Exception:  # noqa: BLE001
         areas = []
-    if not areas:
-        return
-    try:
-        import duckdb  # noqa: PLC0415
-        ls = subprocess.run(
-            ["aws", "s3", "ls", "s3://overturemaps-us-west-2/release/", "--no-sign-request"],
-            capture_output=True, text=True, timeout=120).stdout
-        ver = sorted(re.findall(r"PRE (\d{4}-\d{2}-\d{2}[^/]*)/", ls))[-1]
-        con = duckdb.connect()
-        con.execute("INSTALL httpfs; LOAD httpfs; INSTALL spatial; LOAD spatial; SET s3_region='us-west-2';")
-        feats = []
-        try:
-            idx = json.loads((ROOT / "assets/places/baghdad.json").read_text())
-            idx = idx if isinstance(idx, list) else idx.get("places", [])
-        except Exception:  # noqa: BLE001
-            idx = []
-        for a in areas:
-            # Use the real position from the places index when it has the place.
-            for pl in idx:
-                if isinstance(pl, (list, tuple)):
-                    pl = {"ar": pl[0], "en": pl[1], "lat": pl[2], "lng": pl[3]}
-                if not isinstance(pl, dict):
-                    continue
-                nm = f"{pl.get('ar') or ''} {pl.get('en') or ''}".lower()
-                if pl.get("lat") and any(all(w in nm for w in grp) for grp in a.get("find_all", [])):
-                    a["lat"], a["lng"] = pl["lat"], pl["lng"]
-                    print(f"  {a['name']} located at {a['lat']},{a['lng']} ({nm.strip()})")
-                    break
-            dlat = a["radius_m"] / 111320.0
-            dlng = a["radius_m"] / (111320.0 * math.cos(math.radians(a["lat"])))
-            where = (f"bbox.xmin BETWEEN {a['lng']-dlng} AND {a['lng']+dlng} "
-                     f"AND bbox.ymin BETWEEN {a['lat']-dlat} AND {a['lat']+dlat}")
-            src = (f"read_parquet('s3://overturemaps-us-west-2/release/{ver}/theme=buildings/type=building/*',"
-                   " hive_partitioning=1, union_by_name=true)")
-            rows = None
-            for geom in ("ST_AsGeoJSON(geometry)", "ST_AsGeoJSON(ST_GeomFromWKB(geometry))"):
+    since = (datetime.datetime.utcnow() - datetime.timedelta(days=120)).strftime("%Y-%m-%dT00:00:00Z")
+    for a in areas:
+        q = (f'[out:json][timeout:60];way["building"](around:{a["radius_m"]},{a["lat"]},{a["lng"]})'
+             f'(newer:"{since}");out geom tags;')
+        for url in ("https://overpass-api.de/api/interpreter",
+                    "https://overpass.kumi.systems/api/interpreter"):
+            try:
+                req = urllib.request.Request(url, data=("data=" + urllib.parse.quote(q)).encode(),
+                                             headers={"User-Agent": "Waddini-build/1.0"})
+                els = json.loads(urllib.request.urlopen(req, timeout=90).read())["elements"]
+                break
+            except Exception as e:  # noqa: BLE001
+                print(f"  overpass {url} failed: {e}", file=sys.stderr)
+                els = []
+        for el in els:
+            ring = [[p["lon"], p["lat"]] for p in el.get("geometry", [])]
+            if len(ring) < 4:
+                continue
+            t = el.get("tags", {})
+            h = None
+            try:
+                h = float(str(t.get("height", "")).replace("m", "").strip())
+            except ValueError:
                 try:
-                    rows = con.execute(
-                        f"SELECT {geom}, height, num_floors, CAST(sources AS VARCHAR) FROM {src} WHERE {where}").fetchall()
-                    break
-                except Exception as e:  # noqa: BLE001
-                    print(f"  buildings query variant failed: {e}", file=sys.stderr)
-            rows = [r for r in rows or [] if 'OpenStreetMap' not in (r[3] or '')]  # Mapbox already has OSM ones
-            for g, h, floors, _src in rows:
-                height = h if h else (floors * 3.2 if floors else a.get("default_height_m"))
-                feats.append({"type": "Feature", "geometry": json.loads(g),
-                              "properties": {"height": round(height, 1) if height else None}})
-            print(f"Overture buildings near {a['name']}: {len(rows or [])}")
-        out_path.write_text(json.dumps({"type": "FeatureCollection", "features": feats},
-                                       ensure_ascii=False, separators=(",", ":")))
-    except Exception as e:  # noqa: BLE001
-        print(f"Overture buildings failed: {e}", file=sys.stderr)
+                    h = float(t.get("building:levels")) * 3.2
+                except (TypeError, ValueError):
+                    h = None
+            feats.append({"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [ring]},
+                          "properties": {"height": round(h, 1) if h else None}})
+        print(f"Fresh OSM buildings near {a['name']}: {len(els)}")
+    out_path.write_text(json.dumps({"type": "FeatureCollection", "features": feats},
+                                   separators=(",", ":")))
 
 
 # ----------------------------------------------------------------------------- merge
