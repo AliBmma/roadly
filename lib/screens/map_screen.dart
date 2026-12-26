@@ -203,6 +203,7 @@ class _MapScreenState extends State<MapScreen> {
                 modelUri: 'asset://assets/models/taiz_car.glb',
                 modelRotation: [0, 0, 0], // model faces north
                 modelScaleExpression: _carScaleExpression,
+                modelScaleMode: ModelScaleMode.MAP, // real-world size
                 modelCastShadows: true,
                 modelEmissiveStrength: 0.6,
               ),
@@ -356,17 +357,18 @@ class _MapScreenState extends State<MapScreen> {
   bool _car3dReady = false;
 
   // About the same size on screen at any zoom (shared by both 3D cars).
+  // Scale doubles for each zoom level out, so the car stays ~35 px long.
   static const List<Object> _carScaleList = [
     'interpolate',
     ['exponential', 2],
     ['zoom'],
-    14,
-    ['literal', [36, 36, 36]],
+    10,
+    ['literal', [486, 486, 486]],
     20,
-    ['literal', [0.56, 0.56, 0.56]],
+    ['literal', [0.47, 0.47, 0.47]],
   ];
   static const String _carScaleExpression =
-      '["interpolate",["exponential",2],["zoom"],14,["literal",[36,36,36]],20,["literal",[0.56,0.56,0.56]]]';
+      '["interpolate",["exponential",2],["zoom"],10,["literal",[486,486,486]],20,["literal",[0.47,0.47,0.47]]]';
 
   String _carGeoJson(LatLng p) => '{"type":"Feature","geometry":{"type":"Point",'
       '"coordinates":[${p.lng},${p.lat}]},"properties":{}}';
@@ -392,6 +394,7 @@ class _MapScreenState extends State<MapScreen> {
         modelRotation: [0, 0, rot], // model faces north; rotate to the road
         // About the same size on screen at any zoom.
         modelScaleExpression: _carScaleList,
+        modelScaleMode: ModelScaleMode.MAP,
         modelCastShadows: true,
         modelEmissiveStrength: 0.6,
       ));
