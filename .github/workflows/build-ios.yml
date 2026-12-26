@@ -61,8 +61,8 @@ jobs:
             --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
           mkdir -p Payload
           cp -R build/ios/iphoneos/Runner.app Payload/
-          zip -qry taiz.ipa Payload
-          ls -la taiz.ipa
+          zip -qry waddini.ipa Payload
+          ls -la waddini.ipa
 
       - name: Add the .ipa to the download page
         env:
@@ -73,4 +73,4 @@ jobs:
             if gh release view latest --json body -q .body 2>/dev/null | grep -q "${GITHUB_SHA::7}"; then break; fi
             sleep 30
           done
-          gh release upload latest taiz.ipa --clobber
+          gh release upload latest waddini.ipa --clobber
