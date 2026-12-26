@@ -365,12 +365,19 @@ class _MapScreenState extends State<MapScreen> {
     final lat = (_here?.lat ?? AppConfig.defaultLat) * math.pi / 180;
     final metersPerPx =
         40075016.686 * math.cos(lat) / (512 * math.pow(2, _camZoom));
-    return (26 * metersPerPx / 4.5).clamp(0.05, 400.0).toDouble();
+    return (26 * AppSettings.carSize * metersPerPx / 4.5)
+        .clamp(0.05, 1000.0)
+        .toDouble();
   }
 
   void _onCameraChanged(CameraChangedEventData e) {
     _camZoom = e.cameraState.zoom;
     if ((_camZoom - _carScaleZoom).abs() < 0.15) return;
+    _applyCarScale();
+  }
+
+  /// Re-applies the 3D car size (zoom or the Car size setting changed).
+  void _applyCarScale() {
     _carScaleZoom = _camZoom;
     if (AppSettings.vehicle != Vehicle.car) return;
     final k = _carScale;
@@ -665,7 +672,13 @@ class _MapScreenState extends State<MapScreen> {
 
   Vehicle _shownVehicle = AppSettings.vehicle;
 
+  double _shownCarSize = AppSettings.carSize;
+
   void _onSettingsChanged() {
+    if (_shownCarSize != AppSettings.carSize) {
+      _shownCarSize = AppSettings.carSize;
+      _applyCarScale();
+    }
     if (_shownVehicle != AppSettings.vehicle) {
       _shownVehicle = AppSettings.vehicle;
       if (_mode == _Mode.navigating) {

@@ -27,6 +27,7 @@ class AppSettings {
   static double buildingScale = 1.8; // taller buildings (1.0 = real data)
   static int routeColor = 0xFF2F80ED;
   static Vehicle vehicle = Vehicle.arrow;
+  static double carSize = 1.0; // 3D car size multiplier (0.5x - 2.5x)
   static bool poiLabels = true;
   static double driveTilt = 60; // degrees, 30-70
   static bool autoZoom = true; // zoom out at higher speeds
@@ -53,6 +54,7 @@ class AppSettings {
       buildings3d = p.getBool('${_p}b3d') ?? true;
       buildingScale = p.getDouble('${_p}bscale') ?? 1.8;
       routeColor = p.getInt('${_p}rcolor') ?? 0xFF2F80ED;
+      carSize = p.getDouble('${_p}carsize') ?? 1.0;
       vehicle = (p.getString('${_p}vehicle') ?? 'arrow') == 'car' ? Vehicle.car : Vehicle.arrow;
       poiLabels = p.getBool('${_p}poi') ?? true;
       driveTilt = p.getDouble('${_p}tilt') ?? 60;
@@ -75,6 +77,7 @@ class AppSettings {
       await p.setBool('${_p}b3d', buildings3d);
       await p.setDouble('${_p}bscale', buildingScale);
       await p.setInt('${_p}rcolor', routeColor);
+      await p.setDouble('${_p}carsize', carSize);
       await p.setString('${_p}vehicle', vehicle.name);
       await p.setBool('${_p}poi', poiLabels);
       await p.setDouble('${_p}tilt', driveTilt);

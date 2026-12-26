@@ -141,6 +141,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onSelectionChanged: (v) => _set(() => AppSettings.vehicle = v.first),
             ),
           ),
+          if (AppSettings.vehicle == Vehicle.car)
+            ListTile(
+              leading: const Icon(Icons.photo_size_select_small),
+              title: Text(tr('حجم السيارة', 'Car size')),
+              subtitle: Slider(
+                value: AppSettings.carSize,
+                min: 0.5,
+                max: 2.5,
+                divisions: 8,
+                label: '×${AppSettings.carSize.toStringAsFixed(2)}',
+                onChanged: (v) => setState(() => AppSettings.carSize = v),
+                onChangeEnd: (_) => AppSettings.save(),
+              ),
+            ),
           ListTile(
             leading: const Icon(Icons.route),
             title: Text(tr('لون خط الطريق', 'Route line colour')),
