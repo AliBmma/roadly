@@ -170,6 +170,10 @@ def overture_buildings():
         for a in areas:
             # Use the real position from the places index when it has the place.
             for pl in idx:
+                if isinstance(pl, (list, tuple)):
+                    pl = {"ar": pl[0], "en": pl[1], "lat": pl[2], "lng": pl[3]}
+                if not isinstance(pl, dict):
+                    continue
                 nm = f"{pl.get('ar') or ''} {pl.get('en') or ''}".lower()
                 if any(k in nm for k in a.get("find", [])) and pl.get("lat"):
                     a["lat"], a["lng"] = pl["lat"], pl["lng"]
