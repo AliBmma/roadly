@@ -11,6 +11,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../config.dart';
 import '../l10n.dart';
+import '../services/favorites.dart';
 import '../settings.dart';
 import 'settings_screen.dart';
 import '../models/nav_route.dart';
@@ -1309,6 +1310,8 @@ class _MapScreenState extends State<MapScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   if (_mode == _Mode.browse) _searchBar(),
+                  if (_mode == _Mode.browse && Favorites.items.isNotEmpty)
+                    _favoritesRow(),
                   if (_mode == _Mode.preview) _previewHeader(),
                   if (nav && _engine != null)
                     _banner(prog),
@@ -1497,8 +1500,126 @@ class _MapScreenState extends State<MapScreen> {
   }
 
 
+  Widget _favoritesRow() {
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: SizedBox(
+        height: 40,
+        child: ListView(
+          scrollDirection: Axis.horizontal,
+          children: [
+            for (final f in Favorites.items)
+              Padding(
+                padding: const EdgeInsetsDirectional.only(end: 8),
+                child: GestureDetector(
+                  onLongPress: () => _editFavorite(f),
+                  child: ActionChip(
+                    elevation: 3,
+                    backgroundColor: Colors.white,
+                    avatar: Icon(_favIcon(f.name), size: 18, color: kBrand),
+                    label: Text(f.name,
+                        style: const TextStyle(fontWeight: FontWeight.w700)),
+                    onPressed: () => _previewRoutesTo(f),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  IconData _favIcon(String name) {
+    final n = name.toLowerCase();
+    if (n.contains('بيت') || n.contains('منزل') || n.contains('home')) {
+      return Icons.home;
+    }
+    if (n.contains('عمل') || n.contains('دوام') || n.contains('work')) {
+      return Icons.work;
+    }
+    return Icons.star;
+  }
+
+  Future<String?> _askFavName(String initial) {
+    final c = TextEditingController(text: initial);
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(tr('حفظ في المفضلة', 'Save to favourites')),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              controller: c,
+              autofocus: true,
+              decoration: InputDecoration(labelText: tr('الاسم', 'Name')),
+            ),
+            const SizedBox(height: 10),
+            Wrap(spacing: 8, children: [
+              for (final s in [tr('البيت', 'Home'), tr('العمل', 'Work')])
+                ActionChip(label: Text(s), onPressed: () => c.text = s),
+            ]),
+          ],
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(tr('إلغاء', 'Cancel'))),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, c.text.trim()),
+              child: Text(tr('حفظ', 'Save'))),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _toggleFavorite() async {
+    final d = _destination;
+    if (d == null) return;
+    if (Favorites.contains(d)) {
+      await Favorites.remove(d);
+      _toast(tr('أُزيل من المفضلة', 'Removed from favourites'));
+    } else {
+      final name = await _askFavName(d.name);
+      if (name == null || name.isEmpty) return;
+      await Favorites.add(d, name);
+      _toast(tr('تم الحفظ في المفضلة', 'Saved to favourites'));
+    }
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _editFavorite(Place f) async {
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(
+              title: Text(f.name,
+                  style: const TextStyle(fontWeight: FontWeight.w800))),
+          ListTile(
+              leading: const Icon(Icons.edit),
+              title: Text(tr('إعادة التسمية', 'Rename')),
+              onTap: () => Navigator.pop(ctx, 'rename')),
+          ListTile(
+              leading: const Icon(Icons.delete_outline, color: Colors.red),
+              title: Text(tr('حذف من المفضلة', 'Remove from favourites')),
+              onTap: () => Navigator.pop(ctx, 'delete')),
+        ]),
+      ),
+    );
+    if (action == 'delete') {
+      await Favorites.remove(f);
+    } else if (action == 'rename') {
+      final name = await _askFavName(f.name);
+      if (name != null && name.isNotEmpty) await Favorites.rename(f, name);
+    }
+    if (mounted) setState(() {});
+  }
+
   Widget _previewHeader() {
     final d = _destination;
+    final fav = d != null && Favorites.contains(d);
     return Material(
       elevation: 6,
       borderRadius: BorderRadius.circular(18),
@@ -1514,6 +1635,12 @@ class _MapScreenState extends State<MapScreen> {
         subtitle: (d?.address ?? '').isEmpty
             ? null
             : Text(d!.address, maxLines: 1, overflow: TextOverflow.ellipsis),
+        trailing: IconButton(
+          icon: Icon(fav ? Icons.star : Icons.star_border,
+              color: fav ? Colors.amber.shade700 : Colors.black54, size: 30),
+          tooltip: tr('حفظ في المفضلة', 'Save to favourites'),
+          onPressed: _toggleFavorite,
+        ),
       ),
     );
   }

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../models/report.dart';
 import '../services/search_service.dart';
+import '../services/favorites.dart';
 import '../utils/format.dart';
 import '../utils/geo.dart';
 import '../l10n.dart';
@@ -65,7 +66,10 @@ class _SearchPageState extends State<SearchPage> {
   @override
   Widget build(BuildContext context) {
     final showRecent = _controller.text.trim().isEmpty;
-    final items = showRecent ? widget.recent : _results;
+    final favs = showRecent ? Favorites.items : const <Place>[];
+    final items = showRecent
+        ? [...favs, ...widget.recent.where((r) => !Favorites.contains(r))]
+        : _results;
     return Directionality(
       textDirection: L10n.ar ? TextDirection.rtl : TextDirection.ltr,
       child: Scaffold(
@@ -108,7 +112,9 @@ class _SearchPageState extends State<SearchPage> {
               itemBuilder: (context, i) {
                 final p = items[i];
                 return ListTile(
-                  leading: Icon(showRecent
+                  leading: Icon(p.source == 'favorite'
+                      ? Icons.star
+                      : showRecent
                       ? Icons.history
                       : (p.source == 'osm-local' ? Icons.location_city : Icons.place)),
                   title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis),

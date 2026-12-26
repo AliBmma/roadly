@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../l10n.dart';
 import '../settings.dart';
+import '../services/offline_maps.dart';
 
 /// Settings: language, map look, voice & alerts, route options.
 class SettingsScreen extends StatefulWidget {
@@ -12,6 +13,91 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
+  int? _offlineBytes; // downloaded size, null = not downloaded
+  double? _offlineProgress; // non-null while downloading
+  int _offlineSoFar = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    OfflineMaps.downloadedSize().then((b) {
+      if (mounted) setState(() => _offlineBytes = b);
+    });
+  }
+
+  String _mb(int bytes) => '${(bytes / 1048576).toStringAsFixed(0)} MB';
+
+  Future<void> _downloadOffline() async {
+    setState(() {
+      _offlineProgress = 0;
+      _offlineSoFar = 0;
+    });
+    try {
+      final size = await OfflineMaps.download((p, bytes) {
+        if (mounted) {
+          setState(() {
+            _offlineProgress = p;
+            _offlineSoFar = bytes;
+          });
+        }
+      });
+      if (!mounted) return;
+      setState(() {
+        _offlineBytes = size;
+        _offlineProgress = null;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(tr('تم تنزيل خريطة بغداد', 'Baghdad map downloaded'))));
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _offlineProgress = null);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(tr('تعذّر التنزيل، تأكد من الإنترنت وحاول مجدداً',
+              'Download failed, check the internet and try again'))));
+    }
+  }
+
+  Future<void> _removeOffline() async {
+    await OfflineMaps.remove();
+    if (mounted) setState(() => _offlineBytes = null);
+  }
+
+  Widget _offlineTile() {
+    final downloading = _offlineProgress != null;
+    return ListTile(
+      leading: Icon(_offlineBytes != null
+          ? Icons.offline_pin
+          : Icons.download_for_offline_outlined),
+      title: Text(tr('خريطة بغداد بدون إنترنت', 'Baghdad map offline')),
+      subtitle: downloading
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const SizedBox(height: 6),
+                LinearProgressIndicator(value: _offlineProgress),
+                const SizedBox(height: 4),
+                Text('${(_offlineProgress! * 100).toStringAsFixed(0)}% · ${_mb(_offlineSoFar)}'),
+              ],
+            )
+          : Text(_offlineBytes != null
+              ? tr('تم التنزيل · ${_mb(_offlineBytes!)}\nالخريطة والبحث يعملان بدون إنترنت، وحساب طريق جديد يحتاج إنترنت',
+                  'Downloaded · ${_mb(_offlineBytes!)}\nMap and search work offline; planning a new route needs internet')
+              : tr('نزّل الخريطة لتعمل بدون إنترنت (يُفضّل عبر Wi-Fi)',
+                  'Download the map to use it without internet (Wi-Fi recommended)')),
+      isThreeLine: _offlineBytes != null,
+      trailing: downloading
+          ? null
+          : _offlineBytes != null
+              ? IconButton(
+                  icon: const Icon(Icons.delete_outline),
+                  tooltip: tr('حذف', 'Delete'),
+                  onPressed: _removeOffline)
+              : FilledButton(
+                  onPressed: _downloadOffline,
+                  child: Text(tr('تنزيل', 'Download'))),
+    );
+  }
+
   void _set(VoidCallback change) {
     setState(change);
     AppSettings.save();
@@ -56,6 +142,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
 
+          _section(tr('بدون إنترنت', 'Offline')),
+          _offlineTile(),
           _section(tr('شكل الخريطة', 'Map')),
           ListTile(
             leading: const Icon(Icons.brightness_6),
