@@ -141,6 +141,65 @@ def geonames():
         return []
 
 
+# ----------------------------------------------------------------------------- buildings
+
+def overture_buildings():
+    """Building footprints (OSM + Microsoft + Google Open Buildings via Overture)
+    around the places listed in tool/building_areas.json, for 3D in the app."""
+    out_path = ROOT / "assets/buildings/extra.geojson"
+    try:
+        areas = json.loads((ROOT / "tool/building_areas.json").read_text())
+    except Exception:  # noqa: BLE001
+        areas = []
+    if not areas:
+        return
+    try:
+        import duckdb  # noqa: PLC0415
+        ls = subprocess.run(
+            ["aws", "s3", "ls", "s3://overturemaps-us-west-2/release/", "--no-sign-request"],
+            capture_output=True, text=True, timeout=120).stdout
+        ver = sorted(re.findall(r"PRE (\d{4}-\d{2}-\d{2}[^/]*)/", ls))[-1]
+        con = duckdb.connect()
+        con.execute("INSTALL httpfs; LOAD httpfs; INSTALL spatial; LOAD spatial; SET s3_region='us-west-2';")
+        feats = []
+        try:
+            idx = json.loads((ROOT / "assets/places/baghdad.json").read_text())
+            idx = idx if isinstance(idx, list) else idx.get("places", [])
+        except Exception:  # noqa: BLE001
+            idx = []
+        for a in areas:
+            # Use the real position from the places index when it has the place.
+            for pl in idx:
+                nm = f"{pl.get('ar') or ''} {pl.get('en') or ''}".lower()
+                if any(k in nm for k in a.get("find", [])) and pl.get("lat"):
+                    a["lat"], a["lng"] = pl["lat"], pl["lng"]
+                    print(f"  {a['name']} located at {a['lat']},{a['lng']} ({nm.strip()})")
+                    break
+            dlat = a["radius_m"] / 111320.0
+            dlng = a["radius_m"] / (111320.0 * math.cos(math.radians(a["lat"])))
+            where = (f"bbox.xmin BETWEEN {a['lng']-dlng} AND {a['lng']+dlng} "
+                     f"AND bbox.ymin BETWEEN {a['lat']-dlat} AND {a['lat']+dlat}")
+            src = (f"read_parquet('s3://overturemaps-us-west-2/release/{ver}/theme=buildings/type=building/*',"
+                   " hive_partitioning=1, union_by_name=true)")
+            rows = None
+            for geom in ("ST_AsGeoJSON(geometry)", "ST_AsGeoJSON(ST_GeomFromWKB(geometry))"):
+                try:
+                    rows = con.execute(
+                        f"SELECT {geom}, height, num_floors FROM {src} WHERE {where}").fetchall()
+                    break
+                except Exception as e:  # noqa: BLE001
+                    print(f"  buildings query variant failed: {e}", file=sys.stderr)
+            for g, h, floors in rows or []:
+                height = h if h else (floors * 3.2 if floors else a.get("default_height_m"))
+                feats.append({"type": "Feature", "geometry": json.loads(g),
+                              "properties": {"height": round(height, 1) if height else None}})
+            print(f"Overture buildings near {a['name']}: {len(rows or [])}")
+        out_path.write_text(json.dumps({"type": "FeatureCollection", "features": feats},
+                                       ensure_ascii=False, separators=(",", ":")))
+    except Exception as e:  # noqa: BLE001
+        print(f"Overture buildings failed: {e}", file=sys.stderr)
+
+
 # ----------------------------------------------------------------------------- merge
 
 def main():
@@ -217,3 +276,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+    overture_buildings()

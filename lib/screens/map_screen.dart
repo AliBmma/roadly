@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:geolocator/geolocator.dart' as geo;
 import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
@@ -629,6 +630,41 @@ class _MapScreenState extends State<MapScreen> {
 
   /// 3D buildings from Mapbox Streets, with heights scaled up for a more
   /// realistic city feel while driving (Settings → Building height).
+  /// Buildings Mapbox doesn't have yet (Overture Maps: OSM + Microsoft +
+  /// Google Open Buildings), bundled at build time.
+  Future<void> _applyExtraBuildings(
+      StyleManager style, double k, bool dark) async {
+    const srcId = 'waddini-extra-buildings-src';
+    const layerId = 'waddini-extra-buildings-3d';
+    try {
+      if (await style.styleLayerExists(layerId)) {
+        await style.removeStyleLayer(layerId);
+      }
+      if (!await style.styleSourceExists(srcId)) {
+        final data =
+            await rootBundle.loadString('assets/buildings/extra.geojson');
+        if (!data.contains('Polygon')) return;
+        await style.addSource(GeoJsonSource(id: srcId, data: data));
+      }
+      await style.addLayer(FillExtrusionLayer(
+        id: layerId,
+        sourceId: srcId,
+        minZoom: 14.5,
+        slot: 'middle',
+        fillExtrusionHeightExpression: [
+          '*',
+          ['max', ['coalesce', ['get', 'height'], 0], 9],
+          k,
+        ],
+        fillExtrusionColor: dark ? 0xFF2E3650 : 0xFFE4DED4,
+        fillExtrusionOpacity: 0.96,
+        fillExtrusionAmbientOcclusionIntensity: 0.4,
+      ));
+    } catch (e) {
+      debugPrint('extra buildings: $e');
+    }
+  }
+
   Future<void> _applyBuildings(StyleManager style, String preset) async {
     const srcId = 'taiz-buildings-src';
     const layerId = 'taiz-buildings-3d';
@@ -665,6 +701,7 @@ class _MapScreenState extends State<MapScreen> {
         fillExtrusionOpacity: 0.96,
         fillExtrusionAmbientOcclusionIntensity: 0.4,
       ));
+      await _applyExtraBuildings(style, k, dark);
     } catch (e) {
       debugPrint('buildings: $e');
     }

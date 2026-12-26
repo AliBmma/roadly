@@ -1,0 +1,4 @@
+[
+  {"name": "مجمع الخلود السكني", "find": ["خلود", "khiloud", "khulood", "kholood"],
+   "lat": 33.3396, "lng": 44.3031, "radius_m": 500, "default_height_m": 30}
+]
