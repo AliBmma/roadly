@@ -45,7 +45,7 @@ jobs:
       - name: Install packages
         run: |
           flutter pub get
-          dart run flutter_launcher_icons || echo "::warning::app icon step failed"
+          dart run flutter_launcher_icons -f tool/icons_android.yaml || echo "::warning::app icon step failed"
 
       - name: Build release APK
         env:

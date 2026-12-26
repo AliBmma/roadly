@@ -22,15 +22,6 @@ dependencies:
 dev_dependencies:
   flutter_launcher_icons: ^0.14.4
 
-# App icon (run: dart run flutter_launcher_icons)
-flutter_launcher_icons:
-  android: true
-  ios: true
-  image_path: assets/icon/icon.png
-  remove_alpha_ios: true
-  adaptive_icon_background: "#0A4F4A"
-  adaptive_icon_foreground: assets/icon/foreground.png
-
 flutter:
   uses-material-design: true
   assets:
