@@ -5,7 +5,8 @@ import '../models/report.dart';
 import '../utils/format.dart';
 import '../l10n.dart';
 
-const kBrand = Color(0xFF33CCFF);
+const kBrand = Color(0xFF0A4F4A); // ودّيني teal
+const kBrandYellow = Color(0xFFFDB727);
 const kBannerColor = Color(0xFF1F2A44);
 
 IconData maneuverIcon(String? type, String? modifier) {
