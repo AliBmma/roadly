@@ -357,18 +357,19 @@ class _MapScreenState extends State<MapScreen> {
   bool _car3dReady = false;
 
   // About the same size on screen at any zoom (shared by both 3D cars).
-  // Scale doubles for each zoom level out, so the car stays ~35 px long.
+  // Scale doubles for each zoom level out, so the car stays ~24 px long,
+  // the same size as the arrow.
   static const List<Object> _carScaleList = [
     'interpolate',
     ['exponential', 2],
     ['zoom'],
     10,
-    ['literal', [486, 486, 486]],
+    ['literal', [340, 340, 340]],
     20,
-    ['literal', [0.47, 0.47, 0.47]],
+    ['literal', [0.33, 0.33, 0.33]],
   ];
   static const String _carScaleExpression =
-      '["interpolate",["exponential",2],["zoom"],10,["literal",[486,486,486]],20,["literal",[0.47,0.47,0.47]]]';
+      '["interpolate",["exponential",2],["zoom"],10,["literal",[340,340,340]],20,["literal",[0.33,0.33,0.33]]]';
 
   String _carGeoJson(LatLng p) => '{"type":"Feature","geometry":{"type":"Point",'
       '"coordinates":[${p.lng},${p.lat}]},"properties":{}}';
