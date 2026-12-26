@@ -372,8 +372,17 @@ class _MapScreenState extends State<MapScreen> {
         .toDouble();
   }
 
+  double _mapBearing = 0; // for the compass
+  bool _northUp = false;
+
   void _onCameraChanged(CameraChangedEventData e) {
     _camZoom = e.cameraState.zoom;
+    final b = e.cameraState.bearing;
+    if (_mode == _Mode.navigating &&
+        ((b - _mapBearing + 540) % 360 - 180).abs() > 3 &&
+        mounted) {
+      setState(() => _mapBearing = b);
+    }
     if ((_camZoom - _carScaleZoom).abs() < 0.15) return;
     _applyCarScale();
   }
@@ -610,7 +619,8 @@ class _MapScreenState extends State<MapScreen> {
     final style = _map?.style;
     if (style == null) return;
     final nav = _mode == _Mode.navigating;
-    final preset = AppSettings.lightPreset(DateTime.now());
+    final preset =
+        nav ? AppSettings.tripLook : AppSettings.lightPreset(DateTime.now());
     final config = <String, Object>{
       'lightPreset': preset,
       'show3dObjects': AppSettings.buildings3d,
@@ -657,7 +667,8 @@ class _MapScreenState extends State<MapScreen> {
           ['max', ['coalesce', ['get', 'height'], 0], 9],
           k,
         ],
-        fillExtrusionColor: dark ? 0xFF2E3650 : 0xFFE4DED4,
+        fillExtrusionColor: dark ? 0xFF6B7489 : 0xFFE4DED4,
+        fillExtrusionEmissiveStrength: dark ? 0.12 : 0.0,
         fillExtrusionOpacity: 0.96,
         fillExtrusionAmbientOcclusionIntensity: 0.4,
       ));
@@ -698,7 +709,8 @@ class _MapScreenState extends State<MapScreen> {
           ['coalesce', ['get', 'min_height'], 0],
           k,
         ],
-        fillExtrusionColor: dark ? 0xFF2E3650 : 0xFFE4DED4,
+        fillExtrusionColor: dark ? 0xFF6B7489 : 0xFFE4DED4,
+        fillExtrusionEmissiveStrength: dark ? 0.12 : 0.0,
         fillExtrusionOpacity: 0.96,
         fillExtrusionAmbientOcclusionIntensity: 0.4,
       ));
@@ -806,14 +818,30 @@ class _MapScreenState extends State<MapScreen> {
     final start = trimPoint ?? coords[startSeg];
     final remaining = <LatLng>[start, ...coords.skip(startSeg + 1)];
 
-    // Whole route in the colour the driver picked…
+    // Whole route in the colour the driver picked, with a neon glow…
     if (remaining.length > 1) {
+      options.add(PolylineAnnotationOptions(
+        geometry: _lineString(remaining),
+        lineColor: AppSettings.routeColor,
+        lineWidth: 30,
+        lineBlur: 18,
+        lineOpacity: 0.55,
+        lineJoin: LineJoin.ROUND,
+      ));
       options.add(PolylineAnnotationOptions(
         geometry: _lineString(remaining),
         lineColor: AppSettings.routeColor,
         lineWidth: 10,
         lineBorderColor: _darker(AppSettings.routeColor),
         lineBorderWidth: 1.2,
+        lineJoin: LineJoin.ROUND,
+      ));
+      // bright core
+      options.add(PolylineAnnotationOptions(
+        geometry: _lineString(remaining),
+        lineColor: _lighter(AppSettings.routeColor),
+        lineWidth: 3,
+        lineOpacity: 0.85,
         lineJoin: LineJoin.ROUND,
       ));
     }
@@ -854,6 +882,31 @@ class _MapScreenState extends State<MapScreen> {
         lineJoin: LineJoin.ROUND,
       );
 
+  static int _lighter(int argb) {
+    final c = Color(argb);
+    int mix(double v) => (v * 255 + (255 - v * 255) * 0.55).round();
+    return Color.fromARGB(255, mix(c.r), mix(c.g), mix(c.b)).toARGB32();
+  }
+
+  void _followNow() {
+    if (_mode == _Mode.navigating) _followCamera(force: true);
+  }
+
+  /// Trip map lighting: night → dusk → day.
+  void _cycleTripLook() {
+    const order = ['night', 'dusk', 'day'];
+    final i = order.indexOf(AppSettings.tripLook);
+    AppSettings.tripLook = order[(i + 1) % order.length];
+    AppSettings.save();
+    _applyMapStyle();
+    _toast({
+      'night': tr('ليلي', 'Night'),
+      'dusk': tr('غروب', 'Dusk'),
+      'day': tr('نهاري', 'Day'),
+    }[AppSettings.tripLook]!);
+    setState(() {});
+  }
+
   static int _darker(int argb) {
     final c = Color(argb);
     return Color.fromARGB(255, (c.r * 255 * 0.8).round(),
@@ -874,6 +927,16 @@ class _MapScreenState extends State<MapScreen> {
       geometry: Point(coordinates: Position(d.location.lng, d.location.lat)),
       image: await MarkerIcons.destination(),
       iconSize: 0.8,
+      iconAnchor: IconAnchor.BOTTOM,
+      textField: tr('وجهتك', 'Your destination'),
+      textAnchor: TextAnchor.LEFT,
+      textOffset: [1.6, -2.6],
+      textSize: 15,
+      textColor: 0xFFFFFFFF,
+      textHaloColor: 0xE60E1424,
+      textHaloWidth: 6,
+      textEmissiveStrength: 1,
+      iconEmissiveStrength: 1,
     ));
   }
 
@@ -1248,8 +1311,8 @@ class _MapScreenState extends State<MapScreen> {
             CameraOptions(
               center: Point(coordinates: Position(at.lng, at.lat)),
               zoom: zoom,
-              bearing: _camBearing,
-              pitch: AppSettings.driveTilt,
+              bearing: _northUp ? 0 : _camBearing,
+              pitch: AppSettings.tripFlat ? 0 : AppSettings.driveTilt,
               padding: MbxEdgeInsets(top: h * 0.42, left: 0, bottom: 0, right: 0),
             ),
             MapAnimationOptions(duration: force ? 600 : 950),
@@ -1314,7 +1377,24 @@ class _MapScreenState extends State<MapScreen> {
                     _favoritesRow(),
                   if (_mode == _Mode.preview) _previewHeader(),
                   if (nav && _engine != null)
-                    _banner(prog),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(child: _banner(prog)),
+                        const SizedBox(width: 10),
+                        NavCompass(
+                          mapBearing: _mapBearing,
+                          northUp: _northUp,
+                          onTap: () {
+                            setState(() => _northUp = !_northUp);
+                            _followNow();
+                            _toast(_northUp
+                                ? tr('الشمال للأعلى', 'North up')
+                                : tr('اتجاه القيادة للأعلى', 'Heading up'));
+                          },
+                        ),
+                      ],
+                    ),
                   if (nav && _rerouting)
                     Padding(
                       padding: const EdgeInsets.only(top: 8),
@@ -1345,10 +1425,10 @@ class _MapScreenState extends State<MapScreen> {
           // ---- Right-side buttons
           Positioned(
             right: 14,
-            bottom: nav ? 120 : (_mode == _Mode.preview ? 300 : 36),
+            bottom: nav ? 200 : (_mode == _Mode.preview ? 300 : 36),
             child: Column(
               children: [
-                if (!_following || _mode == _Mode.preview)
+                if (!nav && (!_following || _mode == _Mode.preview))
                   FloatingActionButton.small(
                     heroTag: 'recenter',
                     backgroundColor: Colors.white,
@@ -1357,16 +1437,12 @@ class _MapScreenState extends State<MapScreen> {
                   ),
                 if (nav) ...[
                   const SizedBox(height: 12),
-                  FloatingActionButton.small(
-                    heroTag: 'vehicle',
-                    backgroundColor: Colors.white,
-                    onPressed: _toggleVehicle,
+                  NavSquareButton(
+                    onTap: _toggleVehicle,
                     tooltip: tr('سهم / سيارة', 'Arrow / car'),
-                    child: Icon(
-                        AppSettings.vehicle == Vehicle.car
-                            ? Icons.navigation
-                            : Icons.directions_car,
-                        color: Colors.black87),
+                    icon: AppSettings.vehicle == Vehicle.car
+                        ? Icons.navigation
+                        : Icons.directions_car,
                   ),
                 ],
                 const SizedBox(height: 12),
@@ -1381,17 +1457,39 @@ class _MapScreenState extends State<MapScreen> {
             ),
           ),
 
-          // ---- Speedometer
+          // ---- Left trip buttons: 3D, map lighting, recenter
           if (nav)
-            Positioned(
-              left: 14,
-              bottom: 120,
-              child: Speedometer(
-                  speedKmh: speedKmh,
-                  limitKmh: prog?.speedLimitKmh,
-                  tolerance: AppSettings.speedWarning
-                      ? AppSettings.speedTolerance
-                      : 999),
+            PositionedDirectional(
+              start: 14,
+              bottom: 200,
+              child: Column(
+                children: [
+                  NavSquareButton(
+                    icon: Icons.view_in_ar,
+                    label: AppSettings.tripFlat ? '2D' : '3D',
+                    active: !AppSettings.tripFlat,
+                    tooltip: tr('عرض ثلاثي / مسطح', '3D / flat view'),
+                    onTap: () {
+                      setState(() => AppSettings.tripFlat = !AppSettings.tripFlat);
+                      AppSettings.save();
+                      _followNow();
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  NavSquareButton(
+                    icon: Icons.layers,
+                    tooltip: tr('إضاءة الخريطة', 'Map lighting'),
+                    onTap: _cycleTripLook,
+                  ),
+                  const SizedBox(height: 12),
+                  NavSquareButton(
+                    icon: Icons.gps_fixed,
+                    active: _following,
+                    tooltip: tr('تتبّع موقعي', 'Follow me'),
+                    onTap: _recenter,
+                  ),
+                ],
+              ),
             ),
 
           // ---- "Still there?"
@@ -1418,6 +1516,11 @@ class _MapScreenState extends State<MapScreen> {
               child: EtaBar(
                 durationLeft: prog.durationRemaining,
                 distanceLeft: prog.distanceRemaining,
+                speedKmh: speedKmh,
+                limitKmh: prog.speedLimitKmh,
+                tolerance: AppSettings.speedWarning
+                    ? AppSettings.speedTolerance
+                    : 999,
                 muted: _voice.muted,
                 onStop: _stopNavigation,
                 onToggleMute: _toggleVoice,
@@ -1429,6 +1532,7 @@ class _MapScreenState extends State<MapScreen> {
               child: EtaBar(
                 durationLeft: _engine?.route.duration ?? 0.0,
                 distanceLeft: _engine?.route.distance ?? 0.0,
+                speedKmh: speedKmh,
                 muted: _voice.muted,
                 onStop: _stopNavigation,
                 onToggleMute: _toggleVoice,
@@ -1447,7 +1551,10 @@ class _MapScreenState extends State<MapScreen> {
         ? -1
         : (prog?.stepIndex ?? 0).clamp(0, steps.length - 1).toInt();
     final step = idx < 0 ? null : steps[idx];
+    final street =
+        idx >= 0 && idx + 1 < steps.length ? steps[idx + 1].name : '';
     return ManeuverBanner(
+      street: street,
       banner: prog?.banner,
       fallbackStep: step,
       distance: prog?.distanceToManeuver ?? step?.distance ?? 0.0,

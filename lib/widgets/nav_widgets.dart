@@ -49,7 +49,11 @@ IconData maneuverIcon(String? type, String? modifier) {
   }
 }
 
-/// Big top banner: next maneuver arrow, distance and street.
+/// Dark glass panel used by the trip screen.
+const kNavPanel = Color(0xF20E1424);
+const kNavBorder = Color(0x33FFFFFF);
+
+/// Big top card: next maneuver arrow, distance, instruction and street.
 class ManeuverBanner extends StatelessWidget {
   final BannerInstruction? banner;
   final NavStep? fallbackStep;
@@ -62,7 +66,10 @@ class ManeuverBanner extends StatelessWidget {
     required this.fallbackStep,
     required this.distance,
     this.thenStep,
+    this.street = '',
   });
+
+  final String street;
 
   @override
   Widget build(BuildContext context) {
@@ -72,77 +79,91 @@ class ManeuverBanner extends StatelessWidget {
       banner?.type ?? fallbackStep?.maneuverType,
       banner?.modifier ?? fallbackStep?.maneuverModifier,
     );
-    return Material(
-      color: kBannerColor,
-      elevation: 8,
-      borderRadius: BorderRadius.circular(18),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              children: [
-                // Arrows must never be mirrored in right-to-left layouts.
-                Directionality(
-                  textDirection: TextDirection.ltr,
-                  child: Icon(icon, color: Colors.white, size: 52),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
+    return Container(
+      decoration: BoxDecoration(
+        color: kNavPanel,
+        borderRadius: BorderRadius.circular(26),
+        border: Border.all(color: kNavBorder),
+        boxShadow: const [BoxShadow(blurRadius: 18, color: Colors.black54)],
+      ),
+      padding: const EdgeInsets.fromLTRB(18, 16, 20, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              // Arrows must never be mirrored in right-to-left layouts.
+              Directionality(
+                textDirection: TextDirection.ltr,
+                child: Icon(icon, color: Colors.white, size: 64),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      formatDistance(distance),
+                      style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 34,
+                          height: 1.05,
+                          fontWeight: FontWeight.w800),
+                    ),
+                    Text(
+                      text,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 20,
+                          fontWeight: FontWeight.w700),
+                    ),
+                    if (street.isNotEmpty && !text.contains(street))
                       Text(
-                        formatDistance(distance),
-                        style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 30,
-                            fontWeight: FontWeight.w800),
-                      ),
-                      Text(
-                        text,
-                        maxLines: 2,
+                        street,
+                        maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                            color: Colors.white70,
-                            fontSize: 18,
-                            fontWeight: FontWeight.w600),
+                            color: Color(0xFFB4BCD0), fontSize: 16),
                       ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            if (then != null && distance < 500)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Row(
-                  children: [
-                    Text(tr('ثم ', 'Then '),
-                        style: TextStyle(color: Colors.white54, fontSize: 14)),
-                    Directionality(
-                      textDirection: TextDirection.ltr,
-                      child: Icon(
-                          maneuverIcon(then.maneuverType, then.maneuverModifier),
-                          color: Colors.white54,
-                          size: 20),
-                    ),
                   ],
                 ),
               ),
-          ],
-        ),
+            ],
+          ),
+          if (then != null && distance < 500)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Row(
+                children: [
+                  Text(tr('ثم ', 'Then '),
+                      style:
+                          const TextStyle(color: Colors.white54, fontSize: 14)),
+                  Directionality(
+                    textDirection: TextDirection.ltr,
+                    child: Icon(
+                        maneuverIcon(then.maneuverType, then.maneuverModifier),
+                        color: Colors.white54,
+                        size: 20),
+                  ),
+                ],
+              ),
+            ),
+        ],
       ),
     );
   }
 }
 
-/// Bottom bar while navigating: arrival time, time and distance left.
+/// Bottom bar while navigating: distance left, arrival, current speed.
 class EtaBar extends StatelessWidget {
   final double durationLeft;
   final double distanceLeft;
+  final double speedKmh;
+  final double? limitKmh;
+  final int tolerance;
   final bool muted;
   final VoidCallback onStop;
   final VoidCallback onToggleMute;
@@ -151,49 +172,205 @@ class EtaBar extends StatelessWidget {
     super.key,
     required this.durationLeft,
     required this.distanceLeft,
+    this.speedKmh = 0,
+    this.limitKmh,
+    this.tolerance = 999,
     required this.muted,
     required this.onStop,
     required this.onToggleMute,
   });
 
+  Widget _stat(IconData icon, Color iconColor, String value, String label,
+      {Color valueColor = Colors.white}) {
+    return Expanded(
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(icon, color: iconColor, size: 30),
+          const SizedBox(width: 10),
+          Flexible(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(value,
+                      style: TextStyle(
+                          color: valueColor,
+                          fontSize: 26,
+                          height: 1.1,
+                          fontWeight: FontWeight.w800)),
+                ),
+                Text(label,
+                    maxLines: 1,
+                    style: const TextStyle(
+                        color: Color(0xFFB4BCD0), fontSize: 14)),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget get _divider =>
+      Container(width: 1, height: 44, color: const Color(0x33FFFFFF));
+
   @override
   Widget build(BuildContext context) {
     final arrival =
         DateTime.now().add(Duration(seconds: durationLeft.round()));
-    return Material(
-      color: Colors.white,
-      elevation: 12,
-      borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
+    final over =
+        limitKmh != null && speedKmh > limitKmh! + tolerance;
+    return Container(
+      decoration: BoxDecoration(
+        color: kNavPanel,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+        border: const Border(top: BorderSide(color: kNavBorder)),
+        boxShadow: const [BoxShadow(blurRadius: 18, color: Colors.black54)],
+      ),
       child: SafeArea(
         top: false,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
-          child: Row(
+          padding: const EdgeInsets.fromLTRB(8, 10, 8, 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              IconButton.filledTonal(
-                onPressed: onStop,
-                icon: const Icon(Icons.close),
-                tooltip: tr('إنهاء الرحلة', 'End navigation'),
+              Row(
+                children: [
+                  _stat(Icons.location_on, const Color(0xFFFF4757),
+                      formatDistance(distanceLeft), tr('المتبقي', 'Arrive in')),
+                  _divider,
+                  _stat(Icons.schedule, Colors.white, formatDuration(durationLeft),
+                      '${tr('الوصول', 'ETA')} ${formatClock(arrival)}'),
+                  _divider,
+                  _stat(Icons.speed, over ? const Color(0xFFFF4757) : Colors.white,
+                      '${speedKmh.round()}',
+                      limitKmh == null
+                          ? tr('كم/س', 'km/h')
+                          : '${tr('كم/س', 'km/h')} · ${tr('الحد', 'limit')} ${limitKmh!.round()}',
+                      valueColor: over ? const Color(0xFFFF4757) : Colors.white),
+                ],
               ),
-              Expanded(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(formatClock(arrival),
-                        style: const TextStyle(
-                            fontSize: 26, fontWeight: FontWeight.w800)),
-                    Text(
-                      '${formatDuration(durationLeft)} · ${formatDistance(distanceLeft)}',
-                      style: TextStyle(fontSize: 15, color: Colors.grey[700]),
-                    ),
-                  ],
-                ),
+              const SizedBox(height: 6),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  TextButton.icon(
+                    onPressed: onStop,
+                    style: TextButton.styleFrom(
+                        foregroundColor: const Color(0xFFFF6B6B)),
+                    icon: const Icon(Icons.close),
+                    label: Text(tr('إنهاء الرحلة', 'End trip')),
+                  ),
+                  IconButton(
+                    onPressed: onToggleMute,
+                    color: Colors.white,
+                    icon: Icon(muted ? Icons.volume_off : Icons.volume_up),
+                    tooltip: muted
+                        ? tr('تشغيل الصوت', 'Unmute')
+                        : tr('كتم الصوت', 'Mute'),
+                  ),
+                ],
               ),
-              IconButton.filledTonal(
-                onPressed: onToggleMute,
-                icon: Icon(muted ? Icons.volume_off : Icons.volume_up),
-                tooltip: muted ? tr('تشغيل الصوت', 'Unmute') : tr('كتم الصوت', 'Mute'),
-              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Dark rounded square button for the trip screen (3D, layers, recenter...).
+class NavSquareButton extends StatelessWidget {
+  final IconData icon;
+  final String? label;
+  final VoidCallback onTap;
+  final String tooltip;
+  final bool active;
+  const NavSquareButton(
+      {super.key,
+      required this.icon,
+      this.label,
+      required this.onTap,
+      required this.tooltip,
+      this.active = false});
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          width: 62,
+          height: label == null ? 58 : 70,
+          decoration: BoxDecoration(
+            color: kNavPanel,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+                color: active ? const Color(0xFF4DA3FF) : kNavBorder,
+                width: active ? 2 : 1),
+            boxShadow: const [BoxShadow(blurRadius: 10, color: Colors.black45)],
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, color: Colors.white, size: 28),
+              if (label != null)
+                Text(label!,
+                    style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Round compass: the red needle points north; tap to switch
+/// between "heading up" and "north up".
+class NavCompass extends StatelessWidget {
+  final double mapBearing;
+  final bool northUp;
+  final VoidCallback onTap;
+  const NavCompass(
+      {super.key,
+      required this.mapBearing,
+      required this.northUp,
+      required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 64,
+        height: 64,
+        decoration: BoxDecoration(
+          color: kNavPanel,
+          shape: BoxShape.circle,
+          border: Border.all(
+              color: northUp ? const Color(0xFF4DA3FF) : kNavBorder,
+              width: northUp ? 2 : 1),
+          boxShadow: const [BoxShadow(blurRadius: 10, color: Colors.black45)],
+        ),
+        child: Transform.rotate(
+          angle: -mapBearing * 3.141592653589793 / 180,
+          child: const Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.navigation, color: Color(0xFFFF3B3B), size: 24),
+              Text('N',
+                  style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 15,
+                      height: 1,
+                      fontWeight: FontWeight.w800)),
             ],
           ),
         ),

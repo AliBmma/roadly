@@ -164,5 +164,5 @@ class MarkerIcons {
 
   /// Destination flag pin.
   static Future<Uint8List> destination() =>
-      emojiPin('🏁', 0xFF33CCFF, size: 104);
+      emojiPin('🏁', 0xFFE53935, size: 104);
 }

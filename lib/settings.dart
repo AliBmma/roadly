@@ -31,6 +31,8 @@ class AppSettings {
   static bool poiLabels = true;
   static double driveTilt = 60; // degrees, 30-70
   static bool autoZoom = true; // zoom out at higher speeds
+  static String tripLook = 'night'; // map lighting during trips: night/dusk/day
+  static bool tripFlat = false; // 2D (top-down) view during trips
 
   // Voice & alerts
   static bool voice = true;
@@ -55,6 +57,8 @@ class AppSettings {
       buildingScale = p.getDouble('${_p}bscale') ?? 1.8;
       routeColor = p.getInt('${_p}rcolor') ?? 0xFF2F80ED;
       carSize = p.getDouble('${_p}carsize') ?? 1.0;
+      tripLook = p.getString('${_p}triplook') ?? 'night';
+      tripFlat = p.getBool('${_p}tripflat') ?? false;
       vehicle = (p.getString('${_p}vehicle') ?? 'arrow') == 'car' ? Vehicle.car : Vehicle.arrow;
       poiLabels = p.getBool('${_p}poi') ?? true;
       driveTilt = p.getDouble('${_p}tilt') ?? 60;
@@ -78,6 +82,8 @@ class AppSettings {
       await p.setDouble('${_p}bscale', buildingScale);
       await p.setInt('${_p}rcolor', routeColor);
       await p.setDouble('${_p}carsize', carSize);
+      await p.setString('${_p}triplook', tripLook);
+      await p.setBool('${_p}tripflat', tripFlat);
       await p.setString('${_p}vehicle', vehicle.name);
       await p.setBool('${_p}poi', poiLabels);
       await p.setDouble('${_p}tilt', driveTilt);
