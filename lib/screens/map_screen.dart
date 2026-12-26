@@ -202,7 +202,7 @@ class _MapScreenState extends State<MapScreen> {
               locationPuck3D: LocationPuck3D(
                 modelUri: 'asset://assets/models/taiz_car.glb',
                 modelRotation: [0, 0, 0], // model faces north
-                modelScaleExpression: _carScaleExpression,
+                modelScale: [_carScale, _carScale, _carScale],
                 modelScaleMode: ModelScaleMode.MAP, // real-world size
                 modelCastShadows: true,
                 modelEmissiveStrength: 0.6,
@@ -357,19 +357,30 @@ class _MapScreenState extends State<MapScreen> {
   bool _car3dReady = false;
 
   // About the same size on screen at any zoom (shared by both 3D cars).
-  // Scale doubles for each zoom level out, so the car stays ~24 px long,
-  // the same size as the arrow.
-  static const List<Object> _carScaleList = [
-    'interpolate',
-    ['exponential', 2],
-    ['zoom'],
-    10,
-    ['literal', [190, 190, 190]],
-    20,
-    ['literal', [0.19, 0.19, 0.19]],
-  ];
-  static const String _carScaleExpression =
-      '["interpolate",["exponential",2],["zoom"],10,["literal",[190,190,190]],20,["literal",[0.19,0.19,0.19]]]';
+  // The car's size is worked out from the current zoom (Mapbox ignores
+  // zoom formulas for 3D models), so it stays ~26 px long on screen.
+  double _camZoom = 15;
+  double _carScaleZoom = -1;
+  double get _carScale {
+    final lat = (_here?.lat ?? AppConfig.defaultLat) * math.pi / 180;
+    final metersPerPx =
+        40075016.686 * math.cos(lat) / (512 * math.pow(2, _camZoom));
+    return (26 * metersPerPx / 4.5).clamp(0.05, 400.0).toDouble();
+  }
+
+  void _onCameraChanged(CameraChangedEventData e) {
+    _camZoom = e.cameraState.zoom;
+    if ((_camZoom - _carScaleZoom).abs() < 0.15) return;
+    _carScaleZoom = _camZoom;
+    if (AppSettings.vehicle != Vehicle.car) return;
+    final k = _carScale;
+    if (_car3dReady) {
+      _map?.style
+          .setStyleLayerProperty(_carLayer, 'model-scale', [k, k, k])
+          .catchError((Object _) {});
+    }
+    if (_mode != _Mode.navigating) _enablePuck();
+  }
 
   String _carGeoJson(LatLng p) => '{"type":"Feature","geometry":{"type":"Point",'
       '"coordinates":[${p.lng},${p.lat}]},"properties":{}}';
@@ -393,7 +404,7 @@ class _MapScreenState extends State<MapScreen> {
         modelType: ModelType.COMMON_3D,
         modelRotation: [0, 0, rot], // model faces north; rotate to the road
         // About the same size on screen at any zoom.
-        modelScaleExpression: _carScaleList,
+        modelScale: [_carScale, _carScale, _carScale],
         modelScaleMode: ModelScaleMode.MAP,
         modelCastShadows: true,
         modelEmissiveStrength: 0.6,
@@ -1236,6 +1247,7 @@ class _MapScreenState extends State<MapScreen> {
             onStyleLoadedListener: _onStyleLoaded,
             onLongTapListener: _onLongTap,
             onScrollListener: _onScroll,
+            onCameraChangeListener: _onCameraChanged,
           ),
 
           // ---- Top area
