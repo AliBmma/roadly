@@ -377,8 +377,12 @@ class _MapScreenState extends State<MapScreen> {
     final style = _map?.style;
     if (style == null || _car3dReady) return;
     try {
-      await style.addStyleModel(
-          _carModel, 'asset://assets/models/taiz_car.glb');
+      try {
+        await style.addStyleModel(
+            _carModel, 'asset://assets/models/taiz_car.glb');
+      } catch (_) {
+        // Already added earlier in this session: fine.
+      }
       if (!await style.styleSourceExists(_carSource)) {
         await style.addSource(
             GeoJsonSource(id: _carSource, data: _carGeoJson(at)));
@@ -401,6 +405,27 @@ class _MapScreenState extends State<MapScreen> {
       _car3dReady = true;
     } catch (e) {
       debugPrint('3D car: $e'); // falls back to the flat car icon
+    }
+  }
+
+  /// Switches arrow <-> 3D car during a trip immediately.
+  Future<void> _applyVehicleInNav() async {
+    final me = _me;
+    final at = _meShown ?? _drivePoint ?? _here;
+    if (AppSettings.vehicle == Vehicle.car) {
+      if (at != null) await _ensureCar3D(at, _meRot);
+      if (me != null) {
+        me.image = await MarkerIcons.car();
+        me.iconOpacity = _car3dReady ? 0 : 1; // flat car only as a fallback
+        await _meLayer?.update(me);
+      }
+    } else {
+      await _removeCar3D();
+      if (me != null) {
+        me.image = await MarkerIcons.navArrow();
+        me.iconOpacity = 1;
+        await _meLayer?.update(me);
+      }
     }
   }
 
@@ -637,7 +662,7 @@ class _MapScreenState extends State<MapScreen> {
     if (_shownVehicle != AppSettings.vehicle) {
       _shownVehicle = AppSettings.vehicle;
       if (_mode == _Mode.navigating) {
-        _hideArrow(); // recreated with the new image on the next GPS fix
+        _applyVehicleInNav(); // swap right away, no waiting for GPS
       } else {
         _enablePuck();
       }
