@@ -175,7 +175,7 @@ def overture_buildings():
                 if not isinstance(pl, dict):
                     continue
                 nm = f"{pl.get('ar') or ''} {pl.get('en') or ''}".lower()
-                if any(k in nm for k in a.get("find", [])) and pl.get("lat"):
+                if pl.get("lat") and any(all(w in nm for w in grp) for grp in a.get("find_all", [])):
                     a["lat"], a["lng"] = pl["lat"], pl["lng"]
                     print(f"  {a['name']} located at {a['lat']},{a['lng']} ({nm.strip()})")
                     break
@@ -189,11 +189,12 @@ def overture_buildings():
             for geom in ("ST_AsGeoJSON(geometry)", "ST_AsGeoJSON(ST_GeomFromWKB(geometry))"):
                 try:
                     rows = con.execute(
-                        f"SELECT {geom}, height, num_floors FROM {src} WHERE {where}").fetchall()
+                        f"SELECT {geom}, height, num_floors, CAST(sources AS VARCHAR) FROM {src} WHERE {where}").fetchall()
                     break
                 except Exception as e:  # noqa: BLE001
                     print(f"  buildings query variant failed: {e}", file=sys.stderr)
-            for g, h, floors in rows or []:
+            rows = [r for r in rows or [] if 'OpenStreetMap' not in (r[3] or '')]  # Mapbox already has OSM ones
+            for g, h, floors, _src in rows:
                 height = h if h else (floors * 3.2 if floors else a.get("default_height_m"))
                 feats.append({"type": "Feature", "geometry": json.loads(g),
                               "properties": {"height": round(height, 1) if height else None}})
