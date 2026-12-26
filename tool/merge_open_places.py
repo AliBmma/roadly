@@ -156,24 +156,32 @@ def overture_buildings():
     except Exception:  # noqa: BLE001
         areas = []
     since = (datetime.datetime.utcnow() - datetime.timedelta(days=120)).strftime("%Y-%m-%dT00:00:00Z")
+    import xml.etree.ElementTree as ET  # noqa: PLC0415
     for a in areas:
-        q = (f'[out:json][timeout:60];way["building"](around:{a["radius_m"]},{a["lat"]},{a["lng"]})'
-             f'(newer:"{since}");out geom tags;')
-        for url in ("https://overpass-api.de/api/interpreter",
-                    "https://overpass.kumi.systems/api/interpreter"):
+        # Main OSM API: always up to date (edits show instantly), small bbox.
+        dlat = a["radius_m"] / 111320.0
+        dlng = a["radius_m"] / (111320.0 * math.cos(math.radians(a["lat"])))
+        bbox = f"{a['lng']-dlng:.6f},{a['lat']-dlat:.6f},{a['lng']+dlng:.6f},{a['lat']+dlat:.6f}"
+        root = None
+        for attempt in range(4):
             try:
-                req = urllib.request.Request(url, data=("data=" + urllib.parse.quote(q)).encode(),
+                req = urllib.request.Request(f"https://api.openstreetmap.org/api/0.6/map?bbox={bbox}",
                                              headers={"User-Agent": "Waddini-build/1.0"})
-                els = json.loads(urllib.request.urlopen(req, timeout=90).read())["elements"]
+                root = ET.fromstring(urllib.request.urlopen(req, timeout=120).read())
                 break
             except Exception as e:  # noqa: BLE001
-                print(f"  overpass {url} failed: {e}", file=sys.stderr)
-                els = []
-        for el in els:
-            ring = [[p["lon"], p["lat"]] for p in el.get("geometry", [])]
+                print(f"  OSM API attempt {attempt+1} failed: {e}", file=sys.stderr)
+        if root is None:
+            continue
+        nodes = {n.get("id"): (float(n.get("lon")), float(n.get("lat"))) for n in root.iter("node")}
+        n = 0
+        for w in root.iter("way"):
+            t = {tg.get("k"): tg.get("v") for tg in w.iter("tag")}
+            if "building" not in t or (w.get("timestamp") or "") < since:
+                continue
+            ring = [nodes[nd.get("ref")] for nd in w.iter("nd") if nd.get("ref") in nodes]
             if len(ring) < 4:
                 continue
-            t = el.get("tags", {})
             h = None
             try:
                 h = float(str(t.get("height", "")).replace("m", "").strip())
@@ -182,9 +190,11 @@ def overture_buildings():
                     h = float(t.get("building:levels")) * 3.2
                 except (TypeError, ValueError):
                     h = None
-            feats.append({"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [ring]},
+            feats.append({"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[list(p) for p in ring]]},
                           "properties": {"height": round(h, 1) if h else None}})
-        print(f"Fresh OSM buildings near {a['name']}: {len(els)}")
+            n += 1
+            print(f"  building way {w.get('id')} edited {w.get('timestamp')} tags={t}")
+        print(f"Fresh OSM buildings near {a['name']}: {n}")
     out_path.write_text(json.dumps({"type": "FeatureCollection", "features": feats},
                                    separators=(",", ":")))
 
