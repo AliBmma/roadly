@@ -237,6 +237,7 @@ class _MapScreenState extends State<MapScreen> {
       final prog = engine.update(here,
           accuracy: p.accuracy, speed: p.speed, heading: p.heading);
       _progress = prog;
+      _updateTurnArrow(prog);
 
       if (prog.arrived) {
         _onArrived();
@@ -536,6 +537,14 @@ class _MapScreenState extends State<MapScreen> {
     for (final l in [_routeLayer!, _routeLayerB!]) {
       await l.setLineEmissiveStrength(1.0);
     }
+    // Turn arrow at the next junction, drawn above the route.
+    _turnLine = await map.annotations.createPolylineAnnotationManager();
+    await _turnLine!.setLineEmissiveStrength(1.0);
+    _turnHead = await map.annotations.createPointAnnotationManager();
+    await _turnHead!.setIconRotationAlignment(IconRotationAlignment.MAP);
+    await _turnHead!.setIconPitchAlignment(IconPitchAlignment.MAP);
+    await _turnHead!.setIconAllowOverlap(true);
+    await _turnHead!.setIconEmissiveStrength(1.0);
     _destLayer = await map.annotations.createPointAnnotationManager();
     _reportLayer = await map.annotations.createPointAnnotationManager();
     _meLayer = await map.annotations.createPointAnnotationManager();
@@ -939,6 +948,77 @@ class _MapScreenState extends State<MapScreen> {
     return Color.fromARGB(255, mix(c.r), mix(c.g), mix(c.b)).toARGB32();
   }
 
+  PolylineAnnotationManager? _turnLine;
+  PointAnnotationManager? _turnHead;
+  int _arrowStep = -1;
+
+  /// True when the next maneuver is a real choice of road (turn, fork,
+  /// ramp/bridge, exit, roundabout), not "continue straight".
+  bool _isDecision(NavProgress prog) {
+    final steps = _engine?.route.steps ?? const <NavStep>[];
+    final next = prog.stepIndex + 1 < steps.length ? steps[prog.stepIndex + 1] : null;
+    final type = prog.banner?.type ?? next?.maneuverType;
+    final mod = prog.banner?.modifier ?? next?.maneuverModifier;
+    if (type == null || type == 'arrive' || type == 'depart') return false;
+    if ((type == 'continue' || type == 'new name') &&
+        (mod == null || mod == 'straight')) {
+      return false;
+    }
+    return true;
+  }
+
+  /// White arrow on the road showing exactly which way to go at the junction.
+  Future<void> _updateTurnArrow(NavProgress? prog) async {
+    final eng = _engine;
+    final line = _turnLine, head = _turnHead;
+    if (line == null || head == null) return;
+    final show = eng != null &&
+        prog != null &&
+        !prog.arrived &&
+        prog.distanceToManeuver < 450 &&
+        _isDecision(prog);
+    final key = show ? prog!.stepIndex : -1;
+    if (key == _arrowStep) return;
+    _arrowStep = key;
+    try {
+      await line.deleteAll();
+      await head.deleteAll();
+      if (!show) return;
+      final engine = _engine!;
+      final total = engine.route.cumulative.last;
+      final m = prog!.distanceAlong + prog.distanceToManeuver;
+      final from = math.max(0.0, m - 35);
+      final to = math.min(total, m + 30);
+      final pts = <LatLng>[];
+      for (var a = from; a < to; a += 2.5) {
+        pts.add(engine.pointAlong(a).$1);
+      }
+      final (tip, brg) = engine.pointAlong(to);
+      pts.add(tip);
+      if (pts.length < 2) return;
+      await line.createMulti([
+        PolylineAnnotationOptions(
+            geometry: _lineString(pts),
+            lineColor: 0xFF0E1424,
+            lineWidth: 15,
+            lineJoin: LineJoin.ROUND),
+        PolylineAnnotationOptions(
+            geometry: _lineString(pts),
+            lineColor: 0xFFFFFFFF,
+            lineWidth: 9,
+            lineJoin: LineJoin.ROUND),
+      ]);
+      await head.create(PointAnnotationOptions(
+        geometry: Point(coordinates: Position(tip.lng, tip.lat)),
+        image: await MarkerIcons.turnHead(),
+        iconSize: 0.5,
+        iconRotate: brg,
+      ));
+    } catch (e) {
+      debugPrint('turn arrow: $e');
+    }
+  }
+
   void _followNow() {
     if (_mode == _Mode.navigating) _followCamera(force: true);
   }
@@ -1136,6 +1216,7 @@ class _MapScreenState extends State<MapScreen> {
     _fasterRouteTimer?.cancel();
     _engine = null;
     _progress = null;
+    _updateTurnArrow(null);
     WakelockPlus.disable();
     _listenLocation(background: false);
     _hideArrow();
@@ -1353,9 +1434,17 @@ class _MapScreenState extends State<MapScreen> {
       // Professional driving view: tilted 3D, arrow in the lower part of the
       // screen so you see more road ahead, zooming out at higher speeds.
       final kmh = (pos.speed * 3.6).clamp(0, 140).toDouble();
-      final zoom = AppSettings.autoZoom
+      var zoom = AppSettings.autoZoom
           ? (17.6 - kmh / 45).clamp(15.4, 17.6).toDouble()
           : 17.0;
+      var pitch = AppSettings.tripFlat ? 0.0 : AppSettings.driveTilt;
+      // Junction ahead (bridge / side roads / turn): zoom in on the car so
+      // the right road is clear, then zoom back out after it.
+      if (prog != null && _isDecision(prog) && prog.distanceToManeuver < 260) {
+        final t = 1 - prog.distanceToManeuver / 260; // 0 far → 1 at the junction
+        zoom = math.max(zoom, 17.4 + 1.3 * t);
+        if (!AppSettings.tripFlat) pitch = pitch - 12 * t;
+      }
       final h = MediaQuery.of(context).size.height;
       map
           .easeTo(
@@ -1363,7 +1452,7 @@ class _MapScreenState extends State<MapScreen> {
               center: Point(coordinates: Position(at.lng, at.lat)),
               zoom: zoom,
               bearing: _northUp ? 0 : _camBearing,
-              pitch: AppSettings.tripFlat ? 0 : AppSettings.driveTilt,
+              pitch: pitch,
               padding: MbxEdgeInsets(top: h * 0.42, left: 0, bottom: 0, right: 0),
             ),
             MapAnimationOptions(duration: force ? 600 : 950),
@@ -1621,7 +1710,12 @@ class _MapScreenState extends State<MapScreen> {
     final step = idx < 0 ? null : steps[idx];
     final street =
         idx >= 0 && idx + 1 < steps.length ? steps[idx + 1].name : '';
+    var lanes = prog?.banner?.lanes ?? const <LaneInfo>[];
+    if (lanes.isEmpty && idx >= 0 && idx + 1 < steps.length) {
+      lanes = steps[idx + 1].approachLanes;
+    }
     return ManeuverBanner(
+      lanes: lanes,
       street: street,
       banner: prog?.banner,
       fallbackStep: step,

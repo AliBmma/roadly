@@ -163,6 +163,33 @@ class MarkerIcons {
   }
 
   /// Destination flag pin.
+  /// Arrow head (points up = along the route) for the turn arrow on the map.
+  static Future<Uint8List> turnHead({double size = 96}) async {
+    const key = 'turnHead';
+    final cached = _cache[key];
+    if (cached != null) return cached;
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    final path = Path()
+      ..moveTo(size / 2, 6)
+      ..lineTo(size - 8, size - 14)
+      ..lineTo(size / 2, size - 30)
+      ..lineTo(8, size - 14)
+      ..close();
+    canvas.drawPath(
+        path,
+        Paint()
+          ..color = const Color(0xFF0E1424)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 8
+          ..strokeJoin = StrokeJoin.round);
+    canvas.drawPath(path, Paint()..color = Colors.white);
+    final image =
+        await recorder.endRecording().toImage(size.toInt(), size.toInt());
+    final data = await image.toByteData(format: ui.ImageByteFormat.png);
+    return _cache[key] = data!.buffer.asUint8List();
+  }
+
   static Future<Uint8List> destination() =>
       emojiPin('🏁', 0xFFE53935, size: 104);
 }

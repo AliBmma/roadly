@@ -120,13 +120,37 @@ class DirectionsService {
       final bm = (b as Map).cast<String, dynamic>();
       final primary = (bm['primary'] as Map).cast<String, dynamic>();
       final secondary = bm['secondary'] as Map?;
+      final lanes = <LaneInfo>[];
+      final sub = bm['sub'] as Map?;
+      for (final c in (sub?['components'] as List? ?? const [])) {
+        final cm = (c as Map);
+        if (cm['type'] != 'lane') continue;
+        lanes.add(LaneInfo(
+          [for (final d in (cm['directions'] as List? ?? const [])) d.toString()],
+          cm['active'] == true,
+          cm['active_direction']?.toString(),
+        ));
+      }
       banners.add(BannerInstruction(
+        lanes: lanes,
         distanceAlongGeometry: (bm['distanceAlongGeometry'] as num).toDouble(),
         text: (primary['text'] ?? '').toString(),
         type: primary['type']?.toString(),
         modifier: primary['modifier']?.toString(),
         secondaryText: secondary?['text']?.toString(),
       ));
+    }
+    final approach = <LaneInfo>[];
+    final inters = s['intersections'] as List?;
+    if (inters != null && inters.isNotEmpty) {
+      for (final l in ((inters.first as Map)['lanes'] as List? ?? const [])) {
+        final lm = l as Map;
+        approach.add(LaneInfo(
+          [for (final d in (lm['indications'] as List? ?? const [])) d.toString()],
+          lm['valid'] == true,
+          lm['valid_indication']?.toString(),
+        ));
+      }
     }
     return NavStep(
       distance: (s['distance'] as num).toDouble(),
@@ -138,7 +162,7 @@ class DirectionsService {
       geometry: _coords(s['geometry']),
       voice: voice,
       banners: banners,
-    );
+    )..approachLanes = approach;
   }
 
   static List<LatLng> _coords(dynamic geometry) {

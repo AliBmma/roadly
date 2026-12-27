@@ -7,13 +7,23 @@ class VoiceInstruction {
   const VoiceInstruction(this.distanceAlongGeometry, this.announcement);
 }
 
+/// One lane at a junction: which ways it goes and whether to use it.
+class LaneInfo {
+  final List<String> directions; // 'straight', 'right', 'slight left', ...
+  final bool active; // a lane you should be in
+  final String? activeDirection;
+  const LaneInfo(this.directions, this.active, [this.activeDirection]);
+}
+
 class BannerInstruction {
   final double distanceAlongGeometry;
   final String text;
   final String? type;
   final String? modifier;
   final String? secondaryText;
+  final List<LaneInfo> lanes;
   const BannerInstruction({
+    this.lanes = const [],
     required this.distanceAlongGeometry,
     required this.text,
     this.type,
@@ -35,6 +45,9 @@ class NavStep {
 
   /// Index of this step's first coordinate inside [NavRoute.coordinates].
   int startIndex = 0;
+
+  /// Lanes at this step's maneuver (the junction you arrive at).
+  List<LaneInfo> approachLanes = const [];
 
   NavStep({
     required this.distance,

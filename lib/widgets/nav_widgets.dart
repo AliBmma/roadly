@@ -67,9 +67,11 @@ class ManeuverBanner extends StatelessWidget {
     required this.distance,
     this.thenStep,
     this.street = '',
+    this.lanes = const [],
   });
 
   final String street;
+  final List<LaneInfo> lanes;
 
   @override
   Widget build(BuildContext context) {
@@ -133,6 +135,11 @@ class ManeuverBanner extends StatelessWidget {
               ),
             ],
           ),
+          if (lanes.length > 1 && distance < 700)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: LaneGuidance(lanes: lanes),
+            ),
           if (then != null && distance < 500)
             Padding(
               padding: const EdgeInsets.only(top: 8),
@@ -152,6 +159,56 @@ class ManeuverBanner extends StatelessWidget {
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+/// Row of lane arrows: lanes to use are bright, the others dim.
+class LaneGuidance extends StatelessWidget {
+  final List<LaneInfo> lanes;
+  const LaneGuidance({super.key, required this.lanes});
+
+  @override
+  Widget build(BuildContext context) {
+    // Lanes are listed left to right, whatever the app language.
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+        decoration: BoxDecoration(
+          color: const Color(0x22FFFFFF),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var i = 0; i < lanes.length; i++) ...[
+              if (i > 0)
+                Container(width: 1, height: 30, color: const Color(0x44FFFFFF)),
+              Container(
+                width: 40,
+                height: 40,
+                margin: const EdgeInsets.symmetric(horizontal: 2),
+                decoration: lanes[i].active
+                    ? BoxDecoration(
+                        color: const Color(0xFF2F80ED),
+                        borderRadius: BorderRadius.circular(9))
+                    : null,
+                child: Icon(
+                  maneuverIcon(
+                      null,
+                      lanes[i].active
+                          ? (lanes[i].activeDirection ??
+                              lanes[i].directions.firstOrNull)
+                          : lanes[i].directions.firstOrNull),
+                  size: 30,
+                  color: lanes[i].active ? Colors.white : Colors.white38,
+                ),
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }
