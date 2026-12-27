@@ -1,6 +1,6 @@
-# Taiz: Waze-style navigation for Android (Flutter + Mapbox)
+#  Waze-style navigation for Android (Flutter + Mapbox)
 
-Taiz is a starting codebase for a community-powered navigation app:
+ is a starting codebase for a community-powered navigation app:
 
 - **Live map** using Mapbox Standard 3D, with night mode after 6 pm and a GPS location puck
 - **Search** for places and addresses ("Where to?"). You can also **long-press the map** to drop a destination
