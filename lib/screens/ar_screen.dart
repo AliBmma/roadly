@@ -144,9 +144,15 @@ class _ArScreenState extends State<ArScreen>
   CameraController? _cam;
   String? _error;
 
-  // Phone tilt from gravity (low-pass filtered accelerometer).
-  double _gx = 0, _gy = 9.8, _gz = 0;
+  // Phone orientation: "up" in phone axes, fused from gyroscope (fast,
+  // smooth) and accelerometer (slow, no drift). Heading: road direction
+  // with the gyroscope's turn rate filling in between GPS fixes.
+  double _gx = 0, _gy = 1, _gz = 0; // unit "up" vector in device axes
   StreamSubscription<AccelerometerEvent>? _acc;
+  StreamSubscription<GyroscopeEvent>? _gyro;
+  bool _gyroOk = false;
+  DateTime? _gyroLast;
+  double? _psiEst; // fused heading (radians)
   late final Ticker _ticker;
 
   // Calibration (saved).
@@ -168,11 +174,37 @@ class _ArScreenState extends State<ArScreen>
     _start();
     _acc = accelerometerEventStream(samplingPeriod: SensorInterval.gameInterval)
         .listen((e) {
-      const k = 0.06; // ignore braking/bumps, keep gravity
-      _gx += (e.x - _gx) * k;
-      _gy += (e.y - _gy) * k;
-      _gz += (e.z - _gz) * k;
+      final n = math.sqrt(e.x * e.x + e.y * e.y + e.z * e.z);
+      if (n < 1) return;
+      // With the gyroscope the accelerometer only slowly removes drift;
+      // without it, it is the only (smoothed) source.
+      final k = _gyroOk ? 0.02 : 0.06;
+      _gx += (e.x / n - _gx) * k;
+      _gy += (e.y / n - _gy) * k;
+      _gz += (e.z / n - _gz) * k;
+      _normUp();
     });
+    _gyro = gyroscopeEventStream(samplingPeriod: SensorInterval.gameInterval)
+        .listen((e) {
+      final now = DateTime.now();
+      final last = _gyroLast;
+      _gyroLast = now;
+      if (last == null) return;
+      final dt = (now.difference(last).inMicroseconds / 1e6).clamp(0.0, 0.05);
+      _gyroOk = true;
+      // Up vector in phone axes turns opposite to the phone: du = -(w × u) dt
+      final cx = e.y * _gz - e.z * _gy;
+      final cy = e.z * _gx - e.x * _gz;
+      final cz = e.x * _gy - e.y * _gx;
+      _gx -= cx * dt;
+      _gy -= cy * dt;
+      _gz -= cz * dt;
+      _normUp();
+      // Turn rate around the world vertical → heading change (clockwise +).
+      final wUp = e.x * _gx + e.y * _gy + e.z * _gz;
+      final p = _psiEst;
+      if (p != null) _psiEst = p - wUp * dt;
+    }, onError: (_) => _gyroOk = false, cancelOnError: true);
     _ticker = createTicker((_) {
       if (mounted) setState(() {});
     })..start();
@@ -184,6 +216,24 @@ class _ArScreenState extends State<ArScreen>
         _height = p.getDouble('ar.height') ?? 1.3;
       });
     });
+  }
+
+  void _normUp() {
+    final n = math.sqrt(_gx * _gx + _gy * _gy + _gz * _gz);
+    if (n < 1e-6) return;
+    _gx /= n;
+    _gy /= n;
+    _gz /= n;
+  }
+
+  static double _wrap(double a) {
+    while (a > math.pi) {
+      a -= 2 * math.pi;
+    }
+    while (a < -math.pi) {
+      a += 2 * math.pi;
+    }
+    return a;
   }
 
   Future<void> _start() async {
@@ -402,6 +452,7 @@ class _ArScreenState extends State<ArScreen>
   void dispose() {
     _ticker.dispose();
     _acc?.cancel();
+    _gyro?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     final c = _cam;
     _cam = null;
@@ -415,11 +466,23 @@ class _ArScreenState extends State<ArScreen>
   _Pose? _makePose(ArInfo info, Size size) {
     if (!info.hasGeo) return null;
     final g = math.sqrt(_gx * _gx + _gy * _gy + _gz * _gz);
-    if (g < 1) return null;
+    if (g < 0.5) return null;
     final along = info.alongNow();
     final (cx, cy, _) = info.at(along);
     final (ax, ay, _) = info.at(along + 12);
-    final psi = math.atan2(ax - cx, ay - cy) + (_yaw + _yawAuto) * math.pi / 180;
+    final road = math.atan2(ax - cx, ay - cy);
+    // Gyroscope keeps quick turns/lane changes; the road heading slowly
+    // pulls it back so it never drifts.
+    var heading = road;
+    if (_gyroOk) {
+      final p = _psiEst ?? road;
+      final fused = p + _wrap(road - p) * 0.04;
+      _psiEst = fused;
+      heading = fused;
+    } else {
+      _psiEst = road;
+    }
+    final psi = heading + (_yaw + _yawAuto) * math.pi / 180;
     final elev = math.asin((-_gz / g).clamp(-1.0, 1.0)) +
         _pitchAuto * math.pi / 180;
     final roll = math.atan2(_gx, _gy);
