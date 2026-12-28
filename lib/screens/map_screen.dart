@@ -1078,10 +1078,19 @@ class _MapScreenState extends State<MapScreen> {
     );
   }
 
-  void _openAr() {
-    Navigator.of(context).push(MaterialPageRoute(
+  Future<void> _openAr() async {
+    final back3d = await Navigator.of(context).push<bool>(MaterialPageRoute(
       builder: (_) => ArScreen(info: _arInfo, onSpeak: _voice.speak),
     ));
+    if (back3d == true && mounted) {
+      // Return to the tilted 3D trip view, following the car.
+      setState(() {
+        AppSettings.tripFlat = false;
+        _following = true;
+      });
+      AppSettings.save();
+      _followNow();
+    }
   }
 
   PolylineAnnotationManager? _turnLine;

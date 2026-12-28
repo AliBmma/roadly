@@ -719,16 +719,12 @@ class _ArScreenState extends State<ArScreen>
               alignment: AlignmentDirectional.topEnd,
               child: Padding(
                 padding: const EdgeInsets.all(12),
-                child: Material(
-                  color: kNavPanel,
-                  shape: const CircleBorder(),
-                  child: IconButton(
-                    iconSize: 30,
-                    color: Colors.white,
-                    tooltip: tr('رجوع للخريطة', 'Back to map'),
-                    icon: const Icon(Icons.map),
-                    onPressed: () => Navigator.of(context).pop(),
-                  ),
+                child: NavSquareButton(
+                  icon: Icons.view_in_ar,
+                  label: '3D',
+                  active: true,
+                  tooltip: tr('رجوع لعرض 3D', 'Back to 3D view'),
+                  onTap: () => Navigator.of(context).pop(true),
                 ),
               ),
             ),

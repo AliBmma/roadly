@@ -709,7 +709,16 @@
     arStream = null;
   }
   $('arBtn').onclick = openAr;
-  $('arClose').onclick = closeAr;
+  $('arClose').onclick = () => {
+    closeAr();
+    // Back to the tilted 3D trip view, following the car.
+    flat = false;
+    localStorage.setItem('w.flat', '0');
+    updateViewBtn();
+    following = true;
+    $('followBtn').classList.add('on');
+    navUpdate();
+  };
   $('arCal').onclick = () => ($('arCalPanel').hidden = !$('arCalPanel').hidden);
   for (const [id, k] of [['cYaw', 'yaw'], ['cFov', 'fov'], ['cH', 'h']]) {
     $(id).oninput = () => { cal[k] = +$(id).value; localStorage.setItem('ar.' + k, cal[k]); };
