@@ -958,7 +958,28 @@ class _MapScreenState extends State<MapScreen> {
     final i = prog.stepIndex;
     final next = i + 1 < steps.length ? steps[i + 1] : null;
     final cur = i < steps.length ? steps[i] : null;
+    final engine = _engine!;
+    final o = prog.snapped;
+    final kx = 111320 * math.cos(o.lat * math.pi / 180);
+    const ky = 110540.0;
+    final total = engine.route.cumulative.last;
+    final es = <double>[], ns = <double>[], al = <double>[];
+    for (var a = math.max(0.0, prog.distanceAlong - 10);
+        a <= math.min(total, prog.distanceAlong + 320);
+        a += 3) {
+      final pt = engine.pointAlong(a).$1;
+      es.add((pt.lng - o.lng) * kx);
+      ns.add((pt.lat - o.lat) * ky);
+      al.add(a);
+    }
     _arInfo.value = ArInfo(
+      routeE: es,
+      routeN: ns,
+      routeAlong: al,
+      alongAtFix: prog.distanceAlong,
+      maneuverAlong: prog.distanceAlong + prog.distanceToManeuver,
+      speedMs: math.max(0, p.speed),
+      fixTime: DateTime.now(),
       speedKmh: math.max(0, p.speed * 3.6),
       limitKmh: prog.speedLimitKmh,
       tolerance: AppSettings.speedWarning ? AppSettings.speedTolerance : 999,
