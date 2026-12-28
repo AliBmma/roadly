@@ -19,7 +19,6 @@
     document.querySelectorAll('[data-ph-ar]').forEach((el) => {
       el.placeholder = lang === 'ar' ? el.dataset.phAr : el.dataset.phEn;
     });
-    $('langBtn').textContent = lang === 'ar' ? 'EN' : 'عربي';
     document.title = lang === 'ar' ? 'ودّيني · Waddini' : 'Waddini';
   }
   applyLang();
@@ -33,7 +32,6 @@
   }
 
   setTimeout(() => $('splash').classList.add('gone'), 1500);
-  $('appBtn').href = CFG.apk || '#';
 
   if (!TOKEN || TOKEN.startsWith('__')) {
     toast('Mapbox token missing', 10000);
@@ -111,6 +109,7 @@
       paint: { 'line-color': '#2F80ED', 'line-width': 10, 'line-emissive-strength': 1 } });
     map.addLayer({ id: 'route-core', type: 'line', source: 'route', slot: 'middle', layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: { 'line-color': '#9CC5FF', 'line-width': 3, 'line-opacity': 0.9, 'line-emissive-strength': 1 } });
+    applyRouteColor();
     map.addLayer({ id: 'jam', type: 'line', source: 'jam', slot: 'middle', layout: { 'line-cap': 'round' },
       paint: { 'line-color': ['match', ['get', 'c'], 'severe', '#B0123B', '#FF4D4D'], 'line-width': 4, 'line-emissive-strength': 1 } });
     map.addLayer({ id: 'dest', type: 'symbol', source: 'dest', layout: {
@@ -196,13 +195,13 @@
     if (map.getLayer('traffic')) map.setLayoutProperty('traffic', 'visibility', traffic ? 'visible' : 'none');
   };
   $('trafficBtn').classList.toggle('on', traffic);
-  $('langBtn').onclick = () => {
-    lang = lang === 'ar' ? 'en' : 'ar';
+  function setLang(l) {
+    lang = l;
     localStorage.setItem('w.lang', lang);
     applyLang();
     try { map.setLanguage(lang); } catch (_) {}
     renderFavs();
-  };
+  }
 
   // ------------------------------------------------------------------ search
   const norm = (s) => (s || '').toLowerCase()
@@ -326,7 +325,7 @@
   async function fetchRoutes(from, to) {
     const url = `${DIR}${from[0]},${from[1]};${to[0]},${to[1]}?alternatives=true&geometries=geojson&overview=full&steps=true` +
       `&banner_instructions=true&voice_instructions=true&voice_units=metric&language=${lang}` +
-      `&annotations=congestion,maxspeed&access_token=${TOKEN}`;
+      `&annotations=congestion,maxspeed&access_token=${TOKEN}` + (exclude().length ? `&exclude=${exclude().join(',')}` : '');
     const d = await (await fetch(url)).json();
     if (!d.routes?.length) throw new Error(d.message || 'no route');
     return d.routes;
@@ -398,7 +397,7 @@
 
   // ------------------------------------------------------------------ navigation
   let nav = null; // { route, coords, cum, steps, seg, off, spoken }
-  let muted = false, northUp = false, flat = localStorage.getItem('w.flat') === '1';
+  let muted = localStorage.getItem('w.voice') === '0', northUp = false, flat = localStorage.getItem('w.flat') === '1';
   let tripLook = localStorage.getItem('w.look') || 'night';
   let wake = null;
 
@@ -479,6 +478,7 @@
 
   function endNav(arrived) {
     if (arrived) speak(tr('لقد وصلت إلى ', 'You have arrived at ') + (dest?.name || ''));
+    if (arOn) closeAr();
     nav = null; routes = []; dest = null;
     drawRoutes();
     setMode('browse');
@@ -551,6 +551,13 @@
       }
     }
 
+    fix = { along, t: performance.now(), speed: pos.speed || 0, manAlong: along + toMan, icon: iconFor(type, mod) };
+    if (arOn) {
+      $('arIcon').textContent = iconFor(type, mod);
+      $('arDist').textContent = fmtDist(toMan);
+      $('arText').textContent = prim?.text || next?.maneuver?.instruction || '';
+    }
+
     // ETA bar
     const remainT = n.route.duration * (left / n.total);
     $('eDist').textContent = fmtDist(left);
@@ -561,6 +568,11 @@
     const limit = ms && ms.speed ? (ms.unit === 'mph' ? ms.speed * 1.609 : ms.speed) : null;
     $('eSpeed').textContent = Math.round(kmh);
     $('eSpeed').classList.toggle('over', limit != null && kmh > limit + 5);
+    if (arOn) {
+      $('arSpeed').querySelector('b').textContent = Math.round(kmh);
+      $('arSpeed').classList.toggle('over', limit != null && kmh > limit + 5);
+      $('arEta').textContent = fmtDur(remainT) + ' · ' + fmtDist(left);
+    }
 
     // Driven part disappears
     map.getSource('route')?.setData({ type: 'Feature', geometry: { type: 'LineString', coordinates: [s.pt, ...n.coords.slice(s.seg + 1)] } });
@@ -589,4 +601,197 @@
       try { wake = await navigator.wakeLock?.request('screen'); } catch (_) {}
     }
   });
+
+  // ------------------------------------------------------------------ settings
+  const COLORS = ['#2F80ED', '#00B894', '#8E44AD', '#E67E22', '#E84393', '#00A8E8'];
+  let routeColor = localStorage.getItem('w.color') || COLORS[0];
+  function exclude() {
+    const e = [];
+    if (localStorage.getItem('w.tolls') === '1') e.push('toll');
+    if (localStorage.getItem('w.highways') === '1') e.push('motorway');
+    return e;
+  }
+  function lighter(hex) {
+    const n = parseInt(hex.slice(1), 16);
+    const m = (c) => Math.round(c + (255 - c) * 0.55);
+    return '#' + [(n >> 16) & 255, (n >> 8) & 255, n & 255].map(m).map((c) => c.toString(16).padStart(2, '0')).join('');
+  }
+  function applyRouteColor() {
+    if (!map.getLayer('route')) return;
+    map.setPaintProperty('route', 'line-color', routeColor);
+    map.setPaintProperty('route-glow', 'line-color', routeColor);
+    map.setPaintProperty('route-core', 'line-color', lighter(routeColor));
+  }
+  function syncSettings() {
+    document.querySelectorAll('#settings .seg').forEach((seg) => {
+      const cur = { lang, look: tripLook, view: flat ? '2d' : '3d' }[seg.dataset.key];
+      seg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === cur));
+    });
+    $('sVoice').checked = !muted;
+    $('sTraffic').checked = traffic;
+    $('sTolls').checked = localStorage.getItem('w.tolls') === '1';
+    $('sHighways').checked = localStorage.getItem('w.highways') === '1';
+    const box = $('colors');
+    box.innerHTML = '';
+    for (const c of COLORS) {
+      const b = document.createElement('button');
+      b.style.background = c;
+      b.classList.toggle('on', c === routeColor);
+      b.onclick = () => { routeColor = c; localStorage.setItem('w.color', c); applyRouteColor(); syncSettings(); };
+      box.appendChild(b);
+    }
+  }
+  $('setBtn').onclick = () => { syncSettings(); $('settings').hidden = false; };
+  $('setClose').onclick = () => ($('settings').hidden = true);
+  $('settings').onclick = (e) => { if (e.target.id === 'settings') $('settings').hidden = true; };
+  document.querySelectorAll('#settings .seg button').forEach((b) => {
+    b.onclick = () => {
+      const k = b.parentElement.dataset.key, v = b.dataset.v;
+      if (k === 'lang') setLang(v);
+      if (k === 'look') { tripLook = v; localStorage.setItem('w.look', v); if (mode === 'nav') map.setConfigProperty('basemap', 'lightPreset', v); }
+      if (k === 'view') { flat = v === '2d'; localStorage.setItem('w.flat', flat ? '1' : '0'); updateViewBtn(); }
+      syncSettings();
+    };
+  });
+  $('sVoice').onchange = () => { muted = !$('sVoice').checked; localStorage.setItem('w.voice', muted ? '0' : '1'); $('muteBtn').textContent = muted ? '🔇' : '🔊'; };
+  $('sTraffic').onchange = () => { if ($('sTraffic').checked !== traffic) $('trafficBtn').onclick(); };
+  $('sTolls').onchange = () => localStorage.setItem('w.tolls', $('sTolls').checked ? '1' : '0');
+  $('sHighways').onchange = () => localStorage.setItem('w.highways', $('sHighways').checked ? '1' : '0');
+  $('clearFavs').onclick = () => { if (confirm(tr('مسح كل المفضلة؟', 'Clear all favourites?'))) { saveFavs([]); renderFavs(); } };
+  $('muteBtn').textContent = muted ? '🔇' : '🔊';
+  const origMute = $('muteBtn').onclick;
+  $('muteBtn').onclick = () => { origMute(); localStorage.setItem('w.voice', muted ? '0' : '1'); };
+
+  // ------------------------------------------------------------------ AR
+  // Camera with the route drawn on the real street: position from GPS on the
+  // route (moved forward with the speed between fixes), heading from the
+  // road, tilt/roll from the phone's motion sensors.
+  const cal = {
+    yaw: +(localStorage.getItem('ar.yaw') || 0),
+    fov: +(localStorage.getItem('ar.fov') || 60),
+    h: +(localStorage.getItem('ar.h') || 1.3),
+  };
+  let arOn = false, arStream = null, tilt = { beta: 90, gamma: 0, ok: false };
+  let fix = null; // { along, t, speed }
+  function onOrient(e) {
+    if (e.beta == null) return;
+    const k = 0.15;
+    tilt.beta += (e.beta - tilt.beta) * k;
+    tilt.gamma += (e.gamma - tilt.gamma) * k;
+    tilt.ok = true;
+  }
+  async function openAr() {
+    if (!nav) return;
+    try {
+      if (typeof DeviceOrientationEvent !== 'undefined' && DeviceOrientationEvent.requestPermission) {
+        await DeviceOrientationEvent.requestPermission();
+      }
+    } catch (_) {}
+    window.addEventListener('deviceorientation', onOrient);
+    try {
+      arStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+      $('arVideo').srcObject = arStream;
+    } catch (_) {
+      toast(tr('تعذّر فتح الكاميرا. اسمح للموقع باستخدام الكاميرا.', 'Could not open the camera. Allow camera access.'), 5000);
+      return;
+    }
+    $('cYaw').value = cal.yaw; $('cFov').value = cal.fov; $('cH').value = cal.h;
+    $('ar').hidden = false;
+    arOn = true;
+    requestAnimationFrame(arFrame);
+  }
+  function closeAr() {
+    arOn = false;
+    $('ar').hidden = true;
+    $('arCalPanel').hidden = true;
+    window.removeEventListener('deviceorientation', onOrient);
+    arStream?.getTracks().forEach((t) => t.stop());
+    arStream = null;
+  }
+  $('arBtn').onclick = openAr;
+  $('arClose').onclick = closeAr;
+  $('arCal').onclick = () => ($('arCalPanel').hidden = !$('arCalPanel').hidden);
+  for (const [id, k] of [['cYaw', 'yaw'], ['cFov', 'fov'], ['cH', 'h']]) {
+    $(id).oninput = () => { cal[k] = +$(id).value; localStorage.setItem('ar.' + k, cal[k]); };
+  }
+
+  function arFrame() {
+    if (!arOn) return;
+    requestAnimationFrame(arFrame);
+    const cv = $('arCanvas');
+    const W = cv.clientWidth, H = cv.clientHeight, dpr = devicePixelRatio || 1;
+    if (cv.width !== W * dpr) { cv.width = W * dpr; cv.height = H * dpr; }
+    const g = cv.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, W, H);
+    const n = nav;
+    if (!n || !fix) return;
+    const dt = Math.min(3, (performance.now() - fix.t) / 1000);
+    const along = fix.along + (fix.speed || 0) * dt;
+    const o = pointAlong(n, along);
+    const kx = 111320 * Math.cos(rad(o[1])), ky = 110540;
+    const local = (p) => [(p[0] - o[0]) * kx, (p[1] - o[1]) * ky];
+    const a2 = local(pointAlong(n, along + 12));
+    const psi = Math.atan2(a2[0], a2[1]) + rad(cal.yaw);
+    // Portrait phone in a stand: beta 90 = upright; less = looking down.
+    const elev = rad((tilt.ok ? tilt.beta : 90) - 90);
+    const roll = rad(tilt.ok ? -tilt.gamma : 0);
+    const sp = Math.sin(psi), cp = Math.cos(psi), se = Math.sin(elev), ce = Math.cos(elev);
+    const f = [sp * ce, cp * ce, se], r = [cp, -sp, 0], u = [-sp * se, -cp * se, ce];
+    const focal = W / 2 / Math.tan(rad(cal.fov) / 2);
+    const cr = Math.cos(roll), sr = Math.sin(roll);
+    const proj = (e, nn, up) => {
+      const dz = up - cal.h;
+      const zc = e * f[0] + nn * f[1] + dz * f[2];
+      if (zc < 1.2) return null;
+      const xc = e * r[0] + nn * r[1] + dz * r[2], yc = e * u[0] + nn * u[1] + dz * u[2];
+      const px = (focal * xc) / zc, py = (-focal * yc) / zc;
+      return [W / 2 + px * cr - py * sr, H / 2 + px * sr + py * cr];
+    };
+    const headAt = (a) => { const p = local(pointAlong(n, a)), q = local(pointAlong(n, a + 2)); return [p, Math.atan2(q[0] - p[0], q[1] - p[1])]; };
+    const L = [], R = [];
+    const end = Math.min(n.total, along + 220);
+    for (let a = along + 2; a < end; a += 2) {
+      const [p, hd] = headAt(a);
+      const nx = Math.cos(hd), ny = -Math.sin(hd);
+      const l = proj(p[0] - nx * 0.8, p[1] - ny * 0.8, 0), rr = proj(p[0] + nx * 0.8, p[1] + ny * 0.8, 0);
+      if (!l || !rr) { if (L.length) break; continue; }
+      L.push(l); R.push(rr);
+    }
+    if (L.length > 1) {
+      g.beginPath();
+      g.moveTo(...L[0]);
+      L.forEach((p) => g.lineTo(...p));
+      R.slice().reverse().forEach((p) => g.lineTo(...p));
+      g.closePath();
+      g.shadowColor = routeColor; g.shadowBlur = 20;
+      g.fillStyle = routeColor + '99';
+      g.fill();
+      g.shadowBlur = 0;
+      g.strokeStyle = lighter(routeColor); g.lineWidth = 2; g.stroke();
+      // chevrons every 8 m
+      g.fillStyle = 'rgba(255,255,255,.92)';
+      for (let a = along + 8 - (along % 8); a < end - 2; a += 8) {
+        const [p, hd] = headAt(a);
+        const fx = Math.sin(hd), fy = Math.cos(hd), nx = Math.cos(hd), ny = -Math.sin(hd);
+        const pts = [proj(p[0] - nx * 0.6 - fx * 0.6, p[1] - ny * 0.6 - fy * 0.6, 0.01), proj(p[0] + fx, p[1] + fy, 0.01),
+          proj(p[0] + nx * 0.6 - fx * 0.6, p[1] + ny * 0.6 - fy * 0.6, 0.01), proj(p[0], p[1], 0.01)];
+        if (pts.some((x) => !x)) continue;
+        g.beginPath(); g.moveTo(...pts[0]); pts.slice(1).forEach((x) => g.lineTo(...x)); g.closePath(); g.fill();
+      }
+    }
+    // Turn sign above the real junction
+    if (fix.manAlong && fix.manAlong - along > 3 && fix.manAlong - along < 300) {
+      const m = local(pointAlong(n, fix.manAlong));
+      const top = proj(m[0], m[1], 3.2), base = proj(m[0], m[1], 0);
+      if (top) {
+        const sz = Math.max(46, Math.min(130, 1600 / Math.max(5, fix.manAlong - along)));
+        if (base) { g.strokeStyle = 'rgba(255,255,255,.7)'; g.lineWidth = 3; g.beginPath(); g.moveTo(top[0], top[1] + sz / 2); g.lineTo(...base); g.stroke(); }
+        g.fillStyle = routeColor; g.beginPath(); g.arc(top[0], top[1], sz / 2, 0, 7); g.fill();
+        g.strokeStyle = '#fff'; g.lineWidth = 4; g.stroke();
+        g.fillStyle = '#fff'; g.font = `${Math.round(sz * 0.6)}px system-ui`; g.textAlign = 'center'; g.textBaseline = 'middle';
+        g.fillText(fix.icon || '↑', top[0], top[1] + 2);
+      }
+    }
+  }
 })();

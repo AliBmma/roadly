@@ -24,7 +24,7 @@
   <div id="searchbar">
     <span class="ic">🔍</span>
     <input id="q" autocomplete="off" data-ph-ar="إلى أين؟" data-ph-en="Where to?">
-    <button id="langBtn" class="pill">EN</button>
+    <button id="setBtn" class="pill" title="Settings">⚙️</button>
   </div>
   <div id="results" hidden></div>
   <div id="favs"></div>
@@ -34,7 +34,6 @@
 <div id="fabs" class="browse-only">
   <button id="trafficBtn" class="fab on" title="الزحام">🚦</button>
   <button id="locBtn" class="fab" title="موقعي">◎</button>
-  <a id="appBtn" class="fab" target="_blank" rel="noopener" title="تطبيق أندرويد">📲</a>
 </div>
 
 <!-- Route preview -->
@@ -60,6 +59,7 @@
     <button id="compass" title="N"><span>▲</span><small>N</small></button>
   </div>
   <div id="navLeft">
+    <button id="arBtn" class="sq"><span>📷</span><small>AR</small></button>
     <button id="viewBtn" class="sq"><span>⬚</span><small>3D</small></button>
     <button id="lookBtn" class="sq">◐</button>
     <button id="followBtn" class="sq">◎</button>
@@ -74,6 +74,45 @@
       <button id="endBtn" data-ar="✕ إنهاء الرحلة" data-en="✕ End trip"></button>
       <button id="muteBtn">🔊</button>
     </div>
+  </div>
+</div>
+
+<!-- Settings -->
+<div id="settings" hidden>
+  <div class="sheet">
+    <div class="sh"><b data-ar="الإعدادات" data-en="Settings"></b><button id="setClose" class="x">✕</button></div>
+    <div class="opt"><span data-ar="اللغة" data-en="Language"></span>
+      <div class="seg" data-key="lang"><button data-v="ar">عربي</button><button data-v="en">English</button></div></div>
+    <div class="opt"><span data-ar="الإرشاد الصوتي" data-en="Voice guidance"></span><label class="sw"><input type="checkbox" id="sVoice"><i></i></label></div>
+    <div class="opt"><span data-ar="الزحام المباشر" data-en="Live traffic"></span><label class="sw"><input type="checkbox" id="sTraffic"><i></i></label></div>
+    <div class="opt"><span data-ar="إضاءة الخريطة أثناء الرحلة" data-en="Map lighting during trips"></span>
+      <div class="seg" data-key="look"><button data-v="night" data-ar="ليلي" data-en="Night"></button><button data-v="dusk" data-ar="غروب" data-en="Dusk"></button><button data-v="day" data-ar="نهاري" data-en="Day"></button></div></div>
+    <div class="opt"><span data-ar="عرض الرحلة" data-en="Trip view"></span>
+      <div class="seg" data-key="view"><button data-v="3d">3D</button><button data-v="2d">2D</button></div></div>
+    <div class="opt col"><span data-ar="لون خط الطريق" data-en="Route colour"></span><div id="colors"></div></div>
+    <div class="opt"><span data-ar="تجنّب الطرق ذات الرسوم" data-en="Avoid tolls"></span><label class="sw"><input type="checkbox" id="sTolls"><i></i></label></div>
+    <div class="opt"><span data-ar="تجنّب الطرق السريعة" data-en="Avoid highways"></span><label class="sw"><input type="checkbox" id="sHighways"><i></i></label></div>
+    <div class="opt"><span data-ar="المفضلة" data-en="Favourites"></span><button id="clearFavs" class="link" data-ar="مسح الكل" data-en="Clear all"></button></div>
+    <p class="foot">ودّيني · Waddini · Ai Cell</p>
+  </div>
+</div>
+
+<!-- AR -->
+<div id="ar" hidden>
+  <video id="arVideo" playsinline muted autoplay></video>
+  <canvas id="arCanvas"></canvas>
+  <div id="arTop"><div id="arIcon">↑</div><div><div id="arDist"></div><div id="arText"></div></div></div>
+  <div id="arBottom">
+    <div id="arSpeed"><b>0</b><small data-ar="كم/س" data-en="km/h"></small></div>
+    <div id="arEta"></div>
+  </div>
+  <button id="arClose" class="arb" title="Map">🗺️</button>
+  <button id="arCal" class="arb" title="Calibrate">🎚️</button>
+  <div id="arCalPanel" hidden>
+    <p data-ar="اضبط حتى يقع الخط الأزرق على الشارع" data-en="Adjust until the blue line sits on the street"></p>
+    <label><span data-ar="يمين/يسار" data-en="Left/right"></span><input type="range" id="cYaw" min="-20" max="20" step="1"></label>
+    <label><span data-ar="زاوية العدسة" data-en="Lens width"></span><input type="range" id="cFov" min="35" max="80" step="1"></label>
+    <label><span data-ar="ارتفاع الهاتف" data-en="Phone height"></span><input type="range" id="cH" min="0.8" max="2" step="0.1"></label>
   </div>
 </div>
 
