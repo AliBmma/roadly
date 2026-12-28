@@ -214,6 +214,39 @@ class LaneGuidance extends StatelessWidget {
   }
 }
 
+/// Orange warning: lanes merge / a lane ends ahead.
+class LaneAlertChip extends StatelessWidget {
+  final String text;
+  final double distance;
+  const LaneAlertChip({super.key, required this.text, required this.distance});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: const Color(0xF2FF9800),
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: const [BoxShadow(blurRadius: 10, color: Colors.black38)],
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.merge_type, color: Colors.white, size: 28),
+          const SizedBox(width: 10),
+          Flexible(
+            child: Text(distance < 0 ? text : '$text · ${formatDistance(distance)}',
+                style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// Bottom bar while navigating: distance left, arrival, current speed.
 class EtaBar extends StatelessWidget {
   final double durationLeft;

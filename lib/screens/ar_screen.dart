@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
@@ -10,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../l10n.dart';
 import '../utils/format.dart';
+import '../services/lane_detector.dart';
 import '../widgets/nav_widgets.dart';
 
 /// What the AR view shows; updated by the map screen on every GPS fix.
@@ -33,7 +35,32 @@ class ArInfo {
   final double speedMs;
   final DateTime? fixTime;
 
+  /// Lane warning from the map (merge / lane ends), '' if none.
+  final String laneAlert;
+  final double laneAlertDistance;
+
   bool get hasGeo => routeAlong.length > 2 && fixTime != null;
+
+  /// Point (east, north) and road heading (radians) at distance [a].
+  (double, double, double) at(double a) {
+    final al = routeAlong, e = routeE, n = routeN;
+    var i = 0;
+    while (i < al.length - 2 && al[i + 1] < a) {
+      i++;
+    }
+    final seg = al[i + 1] - al[i];
+    final t = seg <= 0 ? 0.0 : ((a - al[i]) / seg).clamp(0.0, 1.0);
+    final x = e[i] + (e[i + 1] - e[i]) * t;
+    final y = n[i] + (n[i + 1] - n[i]) * t;
+    return (x, y, math.atan2(e[i + 1] - e[i], n[i + 1] - n[i]));
+  }
+
+  /// Where the car is now: last fix + distance driven since (max 3 s).
+  double alongNow() {
+    final dt = (DateTime.now().difference(fixTime!).inMilliseconds / 1000.0)
+        .clamp(0.0, 3.0);
+    return alongAtFix + speedMs * dt;
+  }
 
   const ArInfo({
     this.routeE = const [],
@@ -43,6 +70,8 @@ class ArInfo {
     this.maneuverAlong = 0,
     this.speedMs = 0,
     this.fixTime,
+    this.laneAlert = '',
+    this.laneAlertDistance = 0,
     this.speedKmh = 0,
     this.limitKmh,
     this.tolerance = 999,
@@ -56,7 +85,51 @@ class ArInfo {
   });
 }
 
-/// Live camera with the driving direction, distance and speed drawn on top.
+/// Camera pose for one frame: where the phone is and where it looks.
+class _Pose {
+  final double cx, cy, height; // camera position (east, north, up) meters
+  final double psi, elev, roll; // radians
+  final double w, h, focal;
+  late final List<double> f, r, u;
+  late final double cr, sr;
+  _Pose(this.cx, this.cy, this.height, this.psi, this.elev, this.roll, this.w,
+      this.h, this.focal) {
+    final sp = math.sin(psi), cp = math.cos(psi);
+    final se = math.sin(elev), ce = math.cos(elev);
+    f = [sp * ce, cp * ce, se];
+    r = [cp, -sp, 0.0];
+    u = [-sp * se, -cp * se, ce];
+    cr = math.cos(roll);
+    sr = math.sin(roll);
+  }
+
+  Offset? project(double ex, double ny, double up) {
+    final dx = ex - cx, dy = ny - cy, dz = up - height;
+    final zc = dx * f[0] + dy * f[1] + dz * f[2];
+    if (zc < 1.2) return null;
+    final xc = dx * r[0] + dy * r[1] + dz * r[2];
+    final yc = dx * u[0] + dy * u[1] + dz * u[2];
+    final px = focal * xc / zc, py = -focal * yc / zc;
+    return Offset(w / 2 + px * cr - py * sr, h / 2 + px * sr + py * cr);
+  }
+
+  /// Screen point → camera-plane offsets with the roll removed.
+  (double, double) unroll(Offset s) {
+    final dx = s.dx - w / 2, dy = s.dy - h / 2;
+    return (dx * cr + dy * sr, -dx * sr + dy * cr);
+  }
+
+  /// Sideways distance (m, + = right) of the road point seen at [s].
+  double? groundLateral(Offset s) {
+    final (px, py) = unroll(s);
+    final xc = px / focal, yc = -py / focal;
+    final dirZ = yc * u[2] + f[2];
+    if (dirZ > -0.01) return null;
+    return (height / -dirZ) * xc;
+  }
+}
+
+/// Live camera with the route, turn sign and lanes drawn on the real street.
 /// Put the phone in its stand facing the road.
 class ArScreen extends StatefulWidget {
   final ValueNotifier<ArInfo> info;
@@ -75,12 +148,18 @@ class _ArScreenState extends State<ArScreen>
   double _gx = 0, _gy = 9.8, _gz = 0;
   StreamSubscription<AccelerometerEvent>? _acc;
   late final Ticker _ticker;
-  Duration _now = Duration.zero;
 
-  // Calibration (saved): camera field of view, heading and height.
-  double _fov = 52; // degrees across the screen width
-  double _yaw = 0; // degrees, if the stand isn't straight
-  double _height = 1.3; // camera height above the road (m)
+  // Calibration (saved).
+  double _fov = 52, _yaw = 0, _height = 1.3;
+
+  // Corrections learned from the lane lines the camera sees.
+  final _detector = LaneDetector();
+  LaneResult? _lanes;
+  bool _busy = false;
+  DateTime _lastFrame = DateTime(2000);
+  double _yawAuto = 0, _pitchAuto = 0, _lateral = 0; // deg, deg, m
+  DateTime _laneSeen = DateTime(2000);
+  _Pose? _pose;
 
   @override
   void initState() {
@@ -94,7 +173,9 @@ class _ArScreenState extends State<ArScreen>
       _gy += (e.y - _gy) * k;
       _gz += (e.z - _gz) * k;
     });
-    _ticker = createTicker((d) => setState(() => _now = d))..start();
+    _ticker = createTicker((_) {
+      if (mounted) setState(() {});
+    })..start();
     SharedPreferences.getInstance().then((p) {
       if (!mounted) return;
       setState(() {
@@ -104,6 +185,128 @@ class _ArScreenState extends State<ArScreen>
       });
     });
   }
+
+  Future<void> _start() async {
+    try {
+      final cams = await availableCameras();
+      final back = cams.firstWhere(
+          (c) => c.lensDirection == CameraLensDirection.back,
+          orElse: () => cams.first);
+      final c = CameraController(back, ResolutionPreset.high,
+          enableAudio: false,
+          imageFormatGroup: Platform.isIOS
+              ? ImageFormatGroup.bgra8888
+              : ImageFormatGroup.yuv420);
+      await c.initialize();
+      if (!mounted) {
+        await c.dispose();
+        return;
+      }
+      setState(() => _cam = c);
+      await c.startImageStream(_onFrame);
+    } catch (e) {
+      if (mounted) {
+        setState(() => _error = tr(
+            'تعذّر فتح الكاميرا. اسمح للتطبيق باستخدام الكاميرا من إعدادات الهاتف.',
+            'Could not open the camera. Allow camera access in phone settings.'));
+      }
+    }
+  }
+
+  // ---- Lane vision -----------------------------------------------------------
+
+  /// Processing image (portrait) → screen, matching the cover-fit preview.
+  Offset _toScreen(LaneResult l, double x, double y) {
+    final cam = _cam!;
+    final pose = _pose!;
+    final pw = cam.value.previewSize?.height ?? 720;
+    final ph = cam.value.previewSize?.width ?? 1280;
+    final c = math.max(pose.w / pw, pose.h / ph);
+    final ox = (pose.w - pw * c) / 2, oy = (pose.h - ph * c) / 2;
+    return Offset(ox + x * pw / l.width * c, oy + y * ph / l.height * c);
+  }
+
+  double _fromScreenY(double sy) {
+    final cam = _cam, pose = _pose;
+    if (cam == null || pose == null) return 0.5;
+    final ph = cam.value.previewSize?.width ?? 1280;
+    final pw = cam.value.previewSize?.height ?? 720;
+    final c = math.max(pose.w / pw, pose.h / ph);
+    final oy = (pose.h - ph * c) / 2;
+    return ((sy - oy) / c) / ph;
+  }
+
+  void _onFrame(CameraImage img) {
+    final now = DateTime.now();
+    if (_busy || now.difference(_lastFrame).inMilliseconds < 110) return;
+    final pose = _pose, cam = _cam;
+    if (pose == null || cam == null) return;
+    _busy = true;
+    _lastFrame = now;
+    try {
+      // Horizon row from the current pose (keeps the search on the road).
+      final hz = pose.h / 2 - pose.focal * math.tan(-pose.elev);
+      final res = _detector.process(
+          img, cam.description.sensorOrientation, _fromScreenY(hz));
+      if (res == null) return;
+      _lanes = res;
+      _learn(res, pose);
+    } catch (_) {
+    } finally {
+      _busy = false;
+    }
+  }
+
+  void _learn(LaneResult res, _Pose pose) {
+    final info = widget.info.value;
+    final l = res.left, r = res.right;
+    if (l == null && r == null) {
+      if (DateTime.now().difference(_laneSeen).inMilliseconds > 1500) {
+        _lateral *= 0.9;
+      }
+      return;
+    }
+    _laneSeen = DateTime.now();
+    // Lane centre near the car → shift the path into the real lane.
+    final yr = res.height * 0.88;
+    double? x;
+    if (l != null && r != null && !res.converging) {
+      final xl = pose.groundLateral(_toScreen(res, l.xAt(yr), yr));
+      final xr = pose.groundLateral(_toScreen(res, r.xAt(yr), yr));
+      if (xl != null && xr != null) {
+        final width = xr - xl;
+        if (width > 2.2 && width < 5.5) x = (xl + xr) / 2;
+      }
+    } else if (l != null) {
+      final xl = pose.groundLateral(_toScreen(res, l.xAt(yr), yr));
+      if (xl != null && xl < -0.5 && xl > -3.5) x = xl + 1.75;
+    } else if (r != null) {
+      final xr = pose.groundLateral(_toScreen(res, r.xAt(yr), yr));
+      if (xr != null && xr > 0.5 && xr < 3.5) x = xr - 1.75;
+    }
+    if (x != null) _lateral += (x - _lateral) * 0.2;
+
+    // Vanishing point → fix heading and tilt (only on straight road, moving).
+    if (l == null || r == null || res.converging || !info.hasGeo) return;
+    if (info.speedMs < 4) return;
+    final a = info.alongNow();
+    final (_, _, h1) = info.at(a + 10);
+    final (_, _, h2) = info.at(a + 120);
+    var turn = (h2 - h1).abs();
+    if (turn > math.pi) turn = 2 * math.pi - turn;
+    if (turn > 4 * math.pi / 180) return;
+    final yv = (r.b - l.b) / (l.a - r.a);
+    final vp = _toScreen(res, l.xAt(yv), yv);
+    final (px, py) = pose.unroll(vp);
+    final yawTarget = -math.atan(px / pose.focal) * 180 / math.pi - _yaw;
+    final eTrue = math.atan(py / pose.focal);
+    final eGrav = pose.elev - _pitchAuto * math.pi / 180;
+    final pitchTarget = (eTrue - eGrav) * 180 / math.pi;
+    _yawAuto += ((yawTarget.clamp(-15.0, 15.0)) - _yawAuto) * 0.08;
+    _pitchAuto += ((pitchTarget.clamp(-12.0, 12.0)) - _pitchAuto) * 0.08;
+  }
+
+  // ---- Calibration -----------------------------------------------------------
 
   Future<void> _saveCalib() async {
     final p = await SharedPreferences.getInstance();
@@ -140,7 +343,8 @@ class _ArScreenState extends State<ArScreen>
                   ),
                   SizedBox(
                       width: 56,
-                      child: Text('${v.toStringAsFixed(unit == 'm' ? 1 : 0)}$unit',
+                      child: Text(
+                          '${v.toStringAsFixed(unit == 'm' ? 1 : 0)}$unit',
                           style: const TextStyle(color: Colors.white70))),
                 ]),
               );
@@ -149,12 +353,13 @@ class _ArScreenState extends State<ArScreen>
               Padding(
                 padding: const EdgeInsets.all(14),
                 child: Text(
-                    tr('اضبط حتى يقع الخط الأزرق على الشارع',
-                        'Adjust until the blue line sits on the street'),
+                    tr('اضبط حتى يقع الخط الأزرق على الشارع. يتحسّن الضبط تلقائياً عندما ترى الكاميرا خطوط المسارات.',
+                        'Adjust until the blue line sits on the street. It also self-corrects when the camera sees lane lines.'),
+                    textAlign: TextAlign.center,
                     style: const TextStyle(
                         color: Colors.white,
                         fontWeight: FontWeight.w700,
-                        fontSize: 16)),
+                        fontSize: 15)),
               ),
               slider(tr('اتجاه يمين/يسار', 'Left / right'), _yaw, -20, 20, '°',
                   (x) => _yaw = x),
@@ -162,7 +367,17 @@ class _ArScreenState extends State<ArScreen>
                   (x) => _fov = x),
               slider(tr('ارتفاع الهاتف', 'Phone height'), _height, 0.8, 2.0,
                   'm', (x) => _height = x),
-              const SizedBox(height: 10),
+              TextButton(
+                onPressed: () {
+                  set(() {
+                    _yawAuto = 0;
+                    _pitchAuto = 0;
+                    _lateral = 0;
+                  });
+                },
+                child: Text(tr('إعادة الضبط التلقائي', 'Reset auto-correction')),
+              ),
+              const SizedBox(height: 6),
             ]),
           );
         },
@@ -170,28 +385,7 @@ class _ArScreenState extends State<ArScreen>
     );
   }
 
-  Future<void> _start() async {
-    try {
-      final cams = await availableCameras();
-      final back = cams.firstWhere(
-          (c) => c.lensDirection == CameraLensDirection.back,
-          orElse: () => cams.first);
-      final c = CameraController(back, ResolutionPreset.high,
-          enableAudio: false);
-      await c.initialize();
-      if (!mounted) {
-        await c.dispose();
-        return;
-      }
-      setState(() => _cam = c);
-    } catch (e) {
-      if (mounted) {
-        setState(() => _error = tr(
-            'تعذّر فتح الكاميرا. اسمح للتطبيق باستخدام الكاميرا من إعدادات الهاتف.',
-            'Could not open the camera. Allow camera access in phone settings.'));
-      }
-    }
-  }
+  // ---- Lifecycle -------------------------------------------------------------
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
@@ -209,13 +403,60 @@ class _ArScreenState extends State<ArScreen>
     _ticker.dispose();
     _acc?.cancel();
     WidgetsBinding.instance.removeObserver(this);
-    _cam?.dispose();
+    final c = _cam;
+    _cam = null;
+    if (c != null) {
+      (c.value.isStreamingImages ? c.stopImageStream() : Future.value())
+          .whenComplete(c.dispose);
+    }
     super.dispose();
+  }
+
+  _Pose? _makePose(ArInfo info, Size size) {
+    if (!info.hasGeo) return null;
+    final g = math.sqrt(_gx * _gx + _gy * _gy + _gz * _gz);
+    if (g < 1) return null;
+    final along = info.alongNow();
+    final (cx, cy, _) = info.at(along);
+    final (ax, ay, _) = info.at(along + 12);
+    final psi = math.atan2(ax - cx, ay - cy) + (_yaw + _yawAuto) * math.pi / 180;
+    final elev = math.asin((-_gz / g).clamp(-1.0, 1.0)) +
+        _pitchAuto * math.pi / 180;
+    final roll = math.atan2(_gx, _gy);
+    final focal = (size.width / 2) / math.tan(_fov * math.pi / 360);
+    return _Pose(cx, cy, _height, psi, elev, roll, size.width, size.height, focal);
   }
 
   @override
   Widget build(BuildContext context) {
     final cam = _cam;
+    final size = MediaQuery.sizeOf(context);
+    final info = widget.info.value;
+    final pose = _makePose(info, size);
+    _pose = pose;
+
+    // Lane lines the camera found, in screen coordinates.
+    final seen = <(Offset, Offset)>[];
+    final lanes = _lanes;
+    final fresh = DateTime.now().difference(_laneSeen).inMilliseconds < 900;
+    if (lanes != null && cam != null && pose != null && fresh) {
+      for (final ln in [lanes.left, lanes.right]) {
+        if (ln == null) continue;
+        final yTop = lanes.roiTop + (lanes.height - lanes.roiTop) * 0.25;
+        final yBot = lanes.height * 0.97;
+        seen.add((
+          _toScreen(lanes, ln.xAt(yBot), yBot),
+          _toScreen(lanes, ln.xAt(yTop), yTop)
+        ));
+      }
+    }
+    final merging = fresh && (lanes?.converging ?? false);
+    final alert = info.laneAlert.isNotEmpty
+        ? '${info.laneAlert} · ${formatDistance(info.laneAlertDistance)}'
+        : merging
+            ? tr('المسارات تندمج أمامك', 'Lanes merging ahead')
+            : '';
+
     return Scaffold(
       backgroundColor: Colors.black,
       body: Stack(
@@ -242,45 +483,19 @@ class _ArScreenState extends State<ArScreen>
                               color: Colors.white, fontSize: 18)),
                     ),
             ),
-          ValueListenableBuilder<ArInfo>(
-            valueListenable: widget.info,
-            builder: (context, i, _) => Stack(children: [
-              if (i.hasGeo)
-                Positioned.fill(
-                  child: CustomPaint(
-                    painter: _GeoArPainter(
-                      info: i,
-                      tick: _now,
-                      gx: _gx,
-                      gy: _gy,
-                      gz: _gz,
-                      fovDeg: _fov,
-                      yawDeg: _yaw,
-                      height: _height,
-                    ),
-                  ),
-                ),
-              _Hud(info: i, drawGuide: !i.hasGeo),
-            ]),
-          ),
-          SafeArea(
-            child: Align(
-              alignment: AlignmentDirectional.bottomEnd,
-              child: Padding(
-                padding: const EdgeInsets.only(bottom: 140, right: 14, left: 14),
-                child: Material(
-                  color: kNavPanel,
-                  shape: const CircleBorder(),
-                  child: IconButton(
-                    color: Colors.white,
-                    tooltip: tr('ضبط الواقع المعزز', 'Calibrate AR'),
-                    icon: const Icon(Icons.tune),
-                    onPressed: _calibrate,
-                  ),
+          if (pose != null)
+            Positioned.fill(
+              child: CustomPaint(
+                painter: _GeoArPainter(
+                  info: info,
+                  pose: pose,
+                  lateral: _lateral,
+                  seenLanes: seen,
+                  merging: merging,
                 ),
               ),
             ),
-          ),
+          _Hud(info: info, drawGuide: pose == null, alert: alert),
           SafeArea(
             child: Align(
               alignment: AlignmentDirectional.topEnd,
@@ -300,6 +515,47 @@ class _ArScreenState extends State<ArScreen>
               ),
             ),
           ),
+          SafeArea(
+            child: Align(
+              alignment: AlignmentDirectional.bottomEnd,
+              child: Padding(
+                padding:
+                    const EdgeInsets.only(bottom: 140, right: 14, left: 14),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (fresh && seen.isNotEmpty)
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 5),
+                        decoration: BoxDecoration(
+                            color: kNavPanel,
+                            borderRadius: BorderRadius.circular(12)),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          const Icon(Icons.remove_red_eye,
+                              color: Color(0xFF2ECC71), size: 16),
+                          const SizedBox(width: 6),
+                          Text(tr('يرى المسار', 'Lane seen'),
+                              style: const TextStyle(
+                                  color: Colors.white, fontSize: 13)),
+                        ]),
+                      ),
+                    Material(
+                      color: kNavPanel,
+                      shape: const CircleBorder(),
+                      child: IconButton(
+                        color: Colors.white,
+                        tooltip: tr('ضبط الواقع المعزز', 'Calibrate AR'),
+                        icon: const Icon(Icons.tune),
+                        onPressed: _calibrate,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
         ],
       ),
     );
@@ -309,7 +565,8 @@ class _ArScreenState extends State<ArScreen>
 class _Hud extends StatelessWidget {
   final ArInfo info;
   final bool drawGuide;
-  const _Hud({required this.info, this.drawGuide = true});
+  final String alert;
+  const _Hud({required this.info, this.drawGuide = true, this.alert = ''});
 
   @override
   Widget build(BuildContext context) {
@@ -379,6 +636,16 @@ class _Hud extends StatelessWidget {
             ),
           ),
         ),
+        if (alert.isNotEmpty)
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.only(top: 150),
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: LaneAlertChip(text: alert, distance: -1),
+              ),
+            ),
+          ),
         // Bottom: speed + time/distance left.
         Align(
           alignment: Alignment.bottomCenter,
@@ -556,152 +823,140 @@ class _RoadArrowPainter extends CustomPainter {
 }
 
 
-/// Projects the real route ahead onto the camera image: the blue path lies
-/// on the street and bends exactly where the real junction is.
-///
-/// Camera position comes from the route (GPS-snapped, predicted between
-/// fixes with the current speed); camera direction from the road heading;
-/// camera tilt/roll from gravity (phone in its stand).
+/// Draws the real route ahead on the camera image: the blue path lies on the
+/// street (shifted into the lane the camera sees), bends where the real
+/// junction is, and a turn sign floats above it.
 class _GeoArPainter extends CustomPainter {
   final ArInfo info;
-  final Duration tick;
-  final double gx, gy, gz, fovDeg, yawDeg, height;
+  final _Pose pose;
+  final double lateral; // m, + = right
+  final List<(Offset, Offset)> seenLanes;
+  final bool merging;
   _GeoArPainter({
     required this.info,
-    required this.tick,
-    required this.gx,
-    required this.gy,
-    required this.gz,
-    required this.fovDeg,
-    required this.yawDeg,
-    required this.height,
+    required this.pose,
+    required this.lateral,
+    required this.seenLanes,
+    required this.merging,
   });
-
-  /// Point and heading on the sampled route at distance [a].
-  (double, double, double) _at(double a) {
-    final al = info.routeAlong, e = info.routeE, n = info.routeN;
-    var i = 0;
-    while (i < al.length - 2 && al[i + 1] < a) {
-      i++;
-    }
-    final seg = al[i + 1] - al[i];
-    final t = seg <= 0 ? 0.0 : ((a - al[i]) / seg).clamp(0.0, 1.0);
-    final x = e[i] + (e[i + 1] - e[i]) * t;
-    final y = n[i] + (n[i + 1] - n[i]) * t;
-    return (x, y, math.atan2(e[i + 1] - e[i], n[i + 1] - n[i]));
-  }
 
   @override
   void paint(Canvas canvas, Size size) {
-    final w = size.width, h = size.height;
-    // Where the car is now: last fix + distance driven since (max 3 s).
-    final dt = (DateTime.now().difference(info.fixTime!).inMilliseconds / 1000.0)
-        .clamp(0.0, 3.0);
-    final along = info.alongAtFix + info.speedMs * dt;
-    final (cx, cy, _) = _at(along);
-    // Look along the road a few meters ahead (smoother than the segment).
-    final (ax, ay, _) = _at(along + 12);
-    final psi = math.atan2(ax - cx, ay - cy) + yawDeg * math.pi / 180;
+    final w = size.width;
+    final along = info.alongNow();
 
-    // Phone tilt from gravity. Device axes: x right, y up, z out of screen;
-    // the back camera looks along -z.
-    final g = math.sqrt(gx * gx + gy * gy + gz * gz);
-    if (g < 1) return;
-    final elev = math.asin((-gz / g).clamp(-1.0, 1.0)); // camera pitch
-    final roll = math.atan2(gx, gy);
-
-    final sp = math.sin(psi), cp = math.cos(psi);
-    final se = math.sin(elev), ce = math.cos(elev);
-    // Camera basis in world (east, north, up).
-    final f = [sp * ce, cp * ce, se];
-    final r = [cp, -sp, 0.0];
-    final u = [ -sp * se * 1.0, -cp * se, ce]; // r × f
-    final focal = (w / 2) / math.tan(fovDeg * math.pi / 360);
-    final cr = math.cos(roll), sr = math.sin(roll);
-    final cxs = w / 2, cys = h / 2;
-
-    Offset? project(double ex, double ny, double up) {
-      final dx = ex - cx, dy = ny - cy, dz = up - height;
-      final zc = dx * f[0] + dy * f[1] + dz * f[2];
-      if (zc < 1.2) return null;
-      final xc = dx * r[0] + dy * r[1] + dz * r[2];
-      final yc = dx * u[0] + dy * u[1] + dz * u[2];
-      final px = focal * xc / zc, py = -focal * yc / zc;
-      // Undo the phone's roll so the road stays level.
-      return Offset(cxs + px * cr - py * sr, cys + px * sr + py * cr);
+    // Lane lines the camera recognised.
+    final laneColor = merging ? const Color(0xFFFF9800) : Colors.white;
+    for (final (a, b) in seenLanes) {
+      canvas.drawLine(
+          a,
+          b,
+          Paint()
+            ..color = laneColor.withValues(alpha: 0.35)
+            ..strokeWidth = 16
+            ..strokeCap = StrokeCap.round
+            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6));
+      canvas.drawLine(
+          a,
+          b,
+          Paint()
+            ..color = laneColor
+            ..strokeWidth = 5
+            ..strokeCap = StrokeCap.round);
     }
 
-    // Ribbon on the road, 1.6 m wide, from 2 m to 220 m ahead.
+    // Path into the seen lane near the car, back to the route by the turn.
+    double shift(double a) {
+      final d = a - along;
+      if (d < 80) return lateral;
+      return lateral * math.max(0, 1 - (d - 80) / 70);
+    }
+
     const half = 0.8;
     final left = <Offset>[], right = <Offset>[];
     final end = math.min(info.routeAlong.last, along + 220);
     for (var a = along + 2; a < end; a += 2) {
-      final (x, y, hd) = _at(a);
+      final (x, y, hd) = info.at(a);
       final nx = math.cos(hd), ny = -math.sin(hd); // to the right
-      final l = project(x - nx * half, y - ny * half, 0);
-      final rr = project(x + nx * half, y + ny * half, 0);
+      final s = shift(a);
+      final l = pose.project(x + nx * (s - half), y + ny * (s - half), 0);
+      final rr = pose.project(x + nx * (s + half), y + ny * (s + half), 0);
       if (l == null || rr == null) {
-        if (left.isNotEmpty) break; // went behind the camera (U-turn)
+        if (left.isNotEmpty) break;
         continue;
       }
       left.add(l);
       right.add(rr);
     }
-    if (left.length < 2) return;
-    final ribbon = Path()..moveTo(left.first.dx, left.first.dy);
-    for (final p in left.skip(1)) {
-      ribbon.lineTo(p.dx, p.dy);
-    }
-    for (final p in right.reversed) {
-      ribbon.lineTo(p.dx, p.dy);
-    }
-    ribbon.close();
     const blue = Color(0xFF2F80ED);
-    canvas.drawPath(
-        ribbon,
-        Paint()
-          ..color = blue.withValues(alpha: 0.35)
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 10));
-    canvas.drawPath(ribbon, Paint()..color = blue.withValues(alpha: 0.55));
-    canvas.drawPath(
-        ribbon,
-        Paint()
-          ..color = const Color(0xFF7FB6FF)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2);
-
-    // White chevrons painted on the road every 8 m.
-    final chev = Paint()..color = Colors.white.withValues(alpha: 0.9);
-    final phase = along % 8;
-    for (var a = along + 8 - phase; a < end - 2; a += 8) {
-      final (x, y, hd) = _at(a);
-      final fx = math.sin(hd), fy = math.cos(hd);
-      final nx = math.cos(hd), ny = -math.sin(hd);
-      final tip = project(x + fx * 1.0, y + fy * 1.0, 0.01);
-      final l = project(x - nx * 0.6 - fx * 0.6, y - ny * 0.6 - fy * 0.6, 0.01);
-      final m = project(x, y - 0, 0.01);
-      final rr = project(x + nx * 0.6 - fx * 0.6, y + ny * 0.6 - fy * 0.6, 0.01);
-      if (tip == null || l == null || m == null || rr == null) continue;
+    if (left.length >= 2) {
+      final ribbon = Path()..moveTo(left.first.dx, left.first.dy);
+      for (final p in left.skip(1)) {
+        ribbon.lineTo(p.dx, p.dy);
+      }
+      for (final p in right.reversed) {
+        ribbon.lineTo(p.dx, p.dy);
+      }
+      ribbon.close();
       canvas.drawPath(
-          Path()
-            ..moveTo(l.dx, l.dy)
-            ..lineTo(tip.dx, tip.dy)
-            ..lineTo(rr.dx, rr.dy)
-            ..lineTo(m.dx, m.dy)
-            ..close(),
-          chev);
+          ribbon,
+          Paint()
+            ..color = blue.withValues(alpha: 0.35)
+            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 10));
+      canvas.drawPath(ribbon, Paint()..color = blue.withValues(alpha: 0.55));
+      canvas.drawPath(
+          ribbon,
+          Paint()
+            ..color = const Color(0xFF7FB6FF)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2);
+
+      // White chevrons painted on the road every 8 m.
+      final chev = Paint()..color = Colors.white.withValues(alpha: 0.9);
+      final phase = along % 8;
+      for (var a = along + 8 - phase; a < end - 2; a += 8) {
+        final (x0, y0, hd) = info.at(a);
+        final fx = math.sin(hd), fy = math.cos(hd);
+        final nx = math.cos(hd), ny = -math.sin(hd);
+        final s = shift(a);
+        final x = x0 + nx * s, y = y0 + ny * s;
+        final tip = pose.project(x + fx * 1.0, y + fy * 1.0, 0.01);
+        final l = pose.project(
+            x - nx * 0.6 - fx * 0.6, y - ny * 0.6 - fy * 0.6, 0.01);
+        final m = pose.project(x, y, 0.01);
+        final rr = pose.project(
+            x + nx * 0.6 - fx * 0.6, y + ny * 0.6 - fy * 0.6, 0.01);
+        if (tip == null || l == null || m == null || rr == null) continue;
+        canvas.drawPath(
+            Path()
+              ..moveTo(l.dx, l.dy)
+              ..lineTo(tip.dx, tip.dy)
+              ..lineTo(rr.dx, rr.dy)
+              ..lineTo(m.dx, m.dy)
+              ..close(),
+            chev);
+      }
     }
 
     // Big turn sign floating above the real junction.
     final toTurn = info.maneuverAlong - along;
     if (toTurn > 3 && toTurn < 300 && info.type != null) {
-      final (x, y, _) = _at(info.maneuverAlong);
-      final p = project(x, y, 3.2);
+      final (x, y, _) = info.at(info.maneuverAlong);
+      final p = pose.project(x, y, 3.2);
       if (p != null && p.dx > -80 && p.dx < w + 80) {
         final dist = math.max(5.0, toTurn);
         final s = (1600 / dist).clamp(46.0, 130.0);
-        canvas.drawCircle(p.translate(0, 3), s / 2,
-            Paint()..color = const Color(0x66000000));
+        final base = pose.project(x, y, 0);
+        if (base != null) {
+          canvas.drawLine(
+              p.translate(0, s / 2),
+              base,
+              Paint()
+                ..color = Colors.white70
+                ..strokeWidth = 3);
+        }
+        canvas.drawCircle(
+            p.translate(0, 3), s / 2, Paint()..color = const Color(0x66000000));
         canvas.drawCircle(p, s / 2, Paint()..color = blue);
         canvas.drawCircle(
             p,
@@ -723,16 +978,6 @@ class _GeoArPainter extends CustomPainter {
           textDirection: TextDirection.ltr,
         )..layout();
         tp.paint(canvas, p - Offset(tp.width / 2, tp.height / 2));
-        // Pole down to the road.
-        final base = project(x, y, 0);
-        if (base != null) {
-          canvas.drawLine(
-              p.translate(0, s / 2),
-              base,
-              Paint()
-                ..color = Colors.white70
-                ..strokeWidth = 3);
-        }
       }
     }
   }

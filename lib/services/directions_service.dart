@@ -140,6 +140,17 @@ class DirectionsService {
         secondaryText: secondary?['text']?.toString(),
       ));
     }
+    final sites = <(LatLng, int)>[];
+    for (final it in (s['intersections'] as List? ?? const [])) {
+      final im = it as Map;
+      final lanes = im['lanes'] as List?;
+      final loc = im['location'] as List?;
+      if (lanes == null || lanes.isEmpty || loc == null) continue;
+      sites.add((
+        LatLng((loc[1] as num).toDouble(), (loc[0] as num).toDouble()),
+        lanes.length
+      ));
+    }
     final approach = <LaneInfo>[];
     final inters = s['intersections'] as List?;
     if (inters != null && inters.isNotEmpty) {
@@ -162,7 +173,9 @@ class DirectionsService {
       geometry: _coords(s['geometry']),
       voice: voice,
       banners: banners,
-    )..approachLanes = approach;
+    )
+      ..approachLanes = approach
+      ..laneSites = sites;
   }
 
   static List<LatLng> _coords(dynamic geometry) {

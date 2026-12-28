@@ -49,6 +49,9 @@ class NavStep {
   /// Lanes at this step's maneuver (the junction you arrive at).
   List<LaneInfo> approachLanes = const [];
 
+  /// Every point in this step where the lane count is known.
+  List<(LatLng, int)> laneSites = const [];
+
   NavStep({
     required this.distance,
     required this.duration,

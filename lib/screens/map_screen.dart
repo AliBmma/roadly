@@ -239,6 +239,7 @@ class _MapScreenState extends State<MapScreen> {
           accuracy: p.accuracy, speed: p.speed, heading: p.heading);
       _progress = prog;
       _updateTurnArrow(prog);
+      if (prog != null) _checkLaneEvents(prog);
       _updateAr(p, prog);
 
       if (prog.arrived) {
@@ -952,6 +953,84 @@ class _MapScreenState extends State<MapScreen> {
 
   final ValueNotifier<ArInfo> _arInfo = ValueNotifier(const ArInfo());
 
+  // ---- Merges / lane changes from map data
+  List<_LaneEvent> _laneEvents = const [];
+  Object? _laneEventsRoute;
+  final Set<int> _laneSpoken = {};
+  _LaneEvent? _laneNow;
+  double _laneNowDist = 0;
+
+  void _buildLaneEvents() {
+    final engine = _engine;
+    if (engine == null || identical(_laneEventsRoute, engine.route)) return;
+    _laneEventsRoute = engine.route;
+    _laneSpoken.clear();
+    final ev = <_LaneEvent>[];
+    final steps = engine.route.steps;
+    final cum = engine.route.cumulative;
+    double stepAlong(NavStep s) =>
+        s.startIndex < cum.length ? cum[s.startIndex] : 0;
+    // Merges and ramps from the maneuvers.
+    for (final s in steps) {
+      final side = (s.maneuverModifier ?? '').contains('left')
+          ? 'left'
+          : (s.maneuverModifier ?? '').contains('right')
+              ? 'right'
+              : '';
+      if (s.maneuverType == 'merge') {
+        ev.add(_LaneEvent(stepAlong(s), 'merge', side));
+      } else if (s.maneuverType == 'on ramp') {
+        ev.add(_LaneEvent(stepAlong(s), 'onramp', side));
+      }
+    }
+    // Lane count dropping between known points = a lane ends.
+    (double, int)? prev;
+    for (final s in steps) {
+      for (final (p, n) in s.laneSites) {
+        final a = engine.distanceAheadTo(p, 0, corridor: 30);
+        if (a == null) continue;
+        if (prev != null && n < prev.$2 && a - prev.$1 < 1500) {
+          ev.add(_LaneEvent(a, 'laneEnds', ''));
+        }
+        prev = (a, n);
+      }
+    }
+    ev.sort((x, y) => x.along.compareTo(y.along));
+    _laneEvents = ev;
+  }
+
+  String _laneText(_LaneEvent e) {
+    switch (e.kind) {
+      case 'merge':
+        return e.side == 'left'
+            ? tr('اندماج مسارات من اليسار', 'Lanes merge from the left')
+            : e.side == 'right'
+                ? tr('اندماج مسارات من اليمين', 'Lanes merge from the right')
+                : tr('اندماج مسارات', 'Lanes merge');
+      case 'onramp':
+        return tr('اندماج مع طريق سريع', 'Merging onto the highway');
+      default:
+        return tr('مسار ينتهي، الطريق يضيق', 'Lane ends, road narrows');
+    }
+  }
+
+  void _checkLaneEvents(NavProgress prog) {
+    _buildLaneEvents();
+    _laneNow = null;
+    for (var i = 0; i < _laneEvents.length; i++) {
+      final d = _laneEvents[i].along - prog.distanceAlong;
+      if (d < -20) continue;
+      if (d > 400) break;
+      _laneNow = _laneEvents[i];
+      _laneNowDist = math.max(0, d);
+      if (d < 300 && !_laneSpoken.contains(i)) {
+        _laneSpoken.add(i);
+        _voice.speak(tr('انتبه، ', 'Caution, ') + _laneText(_laneEvents[i]));
+      }
+      break;
+    }
+  }
+
   void _updateAr(geo.Position p, NavProgress? prog) {
     if (prog == null) return;
     final steps = _engine?.route.steps ?? const <NavStep>[];
@@ -978,6 +1057,8 @@ class _MapScreenState extends State<MapScreen> {
       routeAlong: al,
       alongAtFix: prog.distanceAlong,
       maneuverAlong: prog.distanceAlong + prog.distanceToManeuver,
+      laneAlert: _laneNow == null ? '' : _laneText(_laneNow!),
+      laneAlertDistance: _laneNowDist,
       speedMs: math.max(0, p.speed),
       fixTime: DateTime.now(),
       speedKmh: math.max(0, p.speed * 3.6),
@@ -1586,6 +1667,12 @@ class _MapScreenState extends State<MapScreen> {
                         ),
                       ],
                     ),
+                  if (nav && _laneNow != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: LaneAlertChip(
+                          text: _laneText(_laneNow!), distance: _laneNowDist),
+                    ),
                   if (nav && _rerouting)
                     Padding(
                       padding: const EdgeInsets.only(top: 8),
@@ -2062,4 +2149,12 @@ class _MapScreenState extends State<MapScreen> {
       ),
     );
   }
+}
+
+
+class _LaneEvent {
+  final double along; // meters along the route
+  final String kind; // merge | onramp | laneEnds
+  final String side; // left | right | ''
+  const _LaneEvent(this.along, this.kind, this.side);
 }
