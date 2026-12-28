@@ -197,8 +197,8 @@ class _MapScreenState extends State<MapScreen> {
       enabled: true,
       pulsingEnabled: false,
       puckBearingEnabled: true,
-      // Direction of travel from GPS (works while driving).
-      puckBearing: PuckBearing.COURSE,
+      // GPS course while driving, compass when standing still.
+      puckBearing: _puckMode ?? PuckBearing.COURSE,
       locationPuck: car
           // Real 3D car on the map (same model as during a trip).
           ? LocationPuck(
@@ -258,6 +258,7 @@ class _MapScreenState extends State<MapScreen> {
       _placeArrow(prog, p);
       _checkReportsAhead(prog);
     }
+    if (_mode == _Mode.browse) _updateBrowseBearing(p);
     if (!first) _followCamera();
     _sendToCar();
     if (mounted) setState(() {});
@@ -1535,7 +1536,7 @@ class _MapScreenState extends State<MapScreen> {
       _viewport = CameraViewportState(
         center: Point(coordinates: Position(pos.longitude, pos.latitude)),
         zoom: threeD ? 16.3 : 15,
-        bearing: 0,
+        bearing: _browseHasBearing ? _browseBearing : 0,
         pitch: threeD ? 55 : 0,
       );
     });
@@ -1596,17 +1597,72 @@ class _MapScreenState extends State<MapScreen> {
       return;
     }
 
-    // Browsing: only pan when we moved a bit; keep the user's zoom.
+    // Browsing: follow the driver. While moving, the map turns so the
+    // direction of travel is up (like during a trip); standing still it
+    // keeps the last direction.
     final here = LatLng(pos.latitude, pos.longitude);
     final last = _lastCamPoint;
-    if (!force && last != null && haversine(last, here) < 15) return;
+    final moving = pos.speed > 2.0;
+    final turned = (((_browseBearing - _browseCamBearing) + 540) % 360 - 180).abs();
+    if (!force &&
+        last != null &&
+        haversine(last, here) < (moving ? 3 : 15) &&
+        turned < 6) {
+      return;
+    }
     _lastCamPoint = here;
+    _browseCamBearing = _browseBearing;
+    final h = MediaQuery.of(context).size.height;
     map
         .easeTo(
-          CameraOptions(center: Point(coordinates: Position(here.lng, here.lat))),
-          MapAnimationOptions(duration: 800),
+          CameraOptions(
+            center: Point(coordinates: Position(here.lng, here.lat)),
+            bearing: _browseHasBearing ? _browseBearing : null,
+            // Arrow lower on screen while driving: more road ahead.
+            padding: MbxEdgeInsets(
+                top: moving ? h * 0.35 : 0, left: 0, bottom: 0, right: 0),
+          ),
+          MapAnimationOptions(duration: moving ? 950 : 800),
         )
         .catchError((Object e) => debugPrint('camera: $e'));
+  }
+
+  // Direction of travel while browsing (no trip), smoothed.
+  double _browseBearing = 0;
+  double _browseCamBearing = 0;
+  bool _browseHasBearing = false;
+  LatLng? _browsePrev;
+  PuckBearing? _puckMode;
+
+  void _updateBrowseBearing(geo.Position p) {
+    final here = LatLng(p.latitude, p.longitude);
+    double? target;
+    if (p.speed > 2.0 && p.heading >= 0 && p.speedAccuracy < 3) {
+      target = p.heading;
+    } else if (_browsePrev != null && haversine(_browsePrev!, here) > 8 &&
+        p.speed > 1.0) {
+      target = bearing(_browsePrev!, here);
+    }
+    if (_browsePrev == null || haversine(_browsePrev!, here) > 8) {
+      _browsePrev = here;
+    }
+    if (target != null) {
+      if (!_browseHasBearing) {
+        _browseBearing = target;
+        _browseHasBearing = true;
+      } else {
+        final d = ((target - _browseBearing) + 540) % 360 - 180;
+        _browseBearing = (_browseBearing + d * 0.6 + 360) % 360;
+      }
+    }
+    // Arrow direction: GPS course while driving, phone compass when still.
+    final mode = p.speed > 1.5 ? PuckBearing.COURSE : PuckBearing.HEADING;
+    if (mode != _puckMode) {
+      _puckMode = mode;
+      _map?.location
+          .updateSettings(LocationComponentSettings(puckBearing: mode))
+          .catchError((Object _) {});
+    }
   }
 
   void _toast(String msg) {
