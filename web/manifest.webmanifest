@@ -1,0 +1,13 @@
+{
+  "name": "ودّيني · Waddini",
+  "short_name": "ودّيني",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0E1424",
+  "theme_color": "#0A4F4A",
+  "lang": "ar",
+  "dir": "rtl",
+  "icons": [{ "src": "icon.png", "sizes": "1024x1024", "type": "image/png", "purpose": "any maskable" }]
+}

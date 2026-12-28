@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>ودّيني · Waddini</title>
+<meta name="description" content="ودّيني — ملاحة ذكية في شوارع بغداد مع الزحام المباشر والإرشاد الصوتي. من Ai Cell.">
+<meta name="theme-color" content="#0A4F4A">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link href="https://api.mapbox.com/mapbox-gl-js/v3.9.4/mapbox-gl.css" rel="stylesheet">
+<link href="style.css" rel="stylesheet">
+</head>
+<body>
+<div id="map"></div>
+
+<!-- Splash -->
+<div id="splash"><img src="logo.png" alt="ودّيني"><div class="bar"></div><p data-ar="دليلك في شوارع بغداد" data-en="Your guide to Baghdad's streets"></p><small>Ai Cell</small></div>
+
+<!-- Browse: search -->
+<div id="top" class="browse-only">
+  <div id="searchbar">
+    <span class="ic">🔍</span>
+    <input id="q" autocomplete="off" data-ph-ar="إلى أين؟" data-ph-en="Where to?">
+    <button id="langBtn" class="pill">EN</button>
+  </div>
+  <div id="results" hidden></div>
+  <div id="favs"></div>
+</div>
+
+<!-- Right buttons (browse) -->
+<div id="fabs" class="browse-only">
+  <button id="trafficBtn" class="fab on" title="الزحام">🚦</button>
+  <button id="locBtn" class="fab" title="موقعي">◎</button>
+  <a id="appBtn" class="fab" target="_blank" rel="noopener" title="تطبيق أندرويد">📲</a>
+</div>
+
+<!-- Route preview -->
+<div id="preview" hidden>
+  <div class="ph">
+    <div><b id="destName"></b><div id="destAddr" class="muted"></div></div>
+    <button id="favBtn" class="star">☆</button>
+  </div>
+  <div id="routeList"></div>
+  <div class="row">
+    <button id="cancelBtn" class="btn ghost" data-ar="إلغاء" data-en="Cancel"></button>
+    <button id="goBtn" class="btn go" data-ar="انطلق" data-en="Go"></button>
+  </div>
+</div>
+
+<!-- Navigation -->
+<div id="nav" hidden>
+  <div class="navtop">
+    <div id="banner">
+      <div id="bIcon">↑</div>
+      <div class="bt"><div id="bDist"></div><div id="bText"></div><div id="bStreet" class="muted2"></div></div>
+    </div>
+    <button id="compass" title="N"><span>▲</span><small>N</small></button>
+  </div>
+  <div id="navLeft">
+    <button id="viewBtn" class="sq"><span>⬚</span><small>3D</small></button>
+    <button id="lookBtn" class="sq">◐</button>
+    <button id="followBtn" class="sq">◎</button>
+  </div>
+  <div id="eta">
+    <div class="stat"><span class="i red">📍</span><div><b id="eDist"></b><small data-ar="المتبقي" data-en="Left"></small></div></div>
+    <div class="sep"></div>
+    <div class="stat"><span class="i">🕒</span><div><b id="eTime"></b><small id="eArr"></small></div></div>
+    <div class="sep"></div>
+    <div class="stat"><span class="i">⏲</span><div><b id="eSpeed">0</b><small data-ar="كم/س" data-en="km/h"></small></div></div>
+    <div class="actions">
+      <button id="endBtn" data-ar="✕ إنهاء الرحلة" data-en="✕ End trip"></button>
+      <button id="muteBtn">🔊</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" hidden></div>
+
+<script src="https://api.mapbox.com/mapbox-gl-js/v3.9.4/mapbox-gl.js"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

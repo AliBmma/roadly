@@ -42,6 +42,17 @@ jobs:
           python3 -m pip install --quiet duckdb
           python3 tool/merge_open_places.py
 
+      - name: Build web version (aicelliq.com/waddini)
+        env:
+          MAPBOX_TOKEN: ${{ secrets.MAPBOX_TOKEN }}
+        run: |
+          rm -rf dist && mkdir -p dist/waddini
+          cp -r web/* dist/waddini/
+          cp assets/places/baghdad.json dist/waddini/places.json
+          sed -i "s|__MAPBOX_TOKEN__|$MAPBOX_TOKEN|" dist/waddini/config.js
+          (cd dist && zip -qr ../waddini-web.zip waddini)
+          ls -la waddini-web.zip
+
       - name: Install packages
         run: |
           flutter pub get
@@ -76,8 +87,8 @@ jobs:
           # Full project for Android Studio (with generated android/ folder).
           zip -qr waddini-project.zip . \
             -x 'build/*' '.dart_tool/*' '.git/*' 'waddini.apk' 'waddini-arm64.apk' 'baghdad-places.csv' \
-               'android/.gradle/*' 'android/local.properties' '*.iml' '.idea/*'
-          FILES="waddini-arm64.apk waddini.apk waddini-project.zip $(ls baghdad-places.csv 2>/dev/null)"
+               'android/.gradle/*' 'android/local.properties' '*.iml' '.idea/*' 'dist/*' 'waddini-web.zip'
+          FILES="waddini-arm64.apk waddini.apk waddini-project.zip waddini-web.zip $(ls baghdad-places.csv 2>/dev/null)"
           # Update the release in place so the last good waddini.ipa is kept
           # even when the iPhone build can't run.
           if gh release view latest >/dev/null 2>&1; then
