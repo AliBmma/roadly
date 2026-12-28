@@ -1058,6 +1058,9 @@ class _MapScreenState extends State<MapScreen> {
       alongAtFix: prog.distanceAlong,
       maneuverAlong: prog.distanceAlong + prog.distanceToManeuver,
       laneAlert: _laneNow == null ? '' : _laneText(_laneNow!),
+      lanes: (prog.banner?.lanes.isNotEmpty ?? false)
+          ? prog.banner!.lanes
+          : (next?.approachLanes ?? const <LaneInfo>[]),
       laneAlertDistance: _laneNowDist,
       speedMs: math.max(0, p.speed),
       fixTime: DateTime.now(),
@@ -1076,7 +1079,7 @@ class _MapScreenState extends State<MapScreen> {
 
   void _openAr() {
     Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => ArScreen(info: _arInfo),
+      builder: (_) => ArScreen(info: _arInfo, onSpeak: _voice.speak),
     ));
   }
 

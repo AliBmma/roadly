@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../l10n.dart';
 import '../utils/format.dart';
+import '../models/nav_route.dart';
 import '../services/lane_detector.dart';
 import '../widgets/nav_widgets.dart';
 
@@ -38,6 +39,9 @@ class ArInfo {
   /// Lane warning from the map (merge / lane ends), '' if none.
   final String laneAlert;
   final double laneAlertDistance;
+
+  /// Lanes at the next junction (left → right), active = lanes to use.
+  final List<LaneInfo> lanes;
 
   bool get hasGeo => routeAlong.length > 2 && fixTime != null;
 
@@ -71,6 +75,7 @@ class ArInfo {
     this.speedMs = 0,
     this.fixTime,
     this.laneAlert = '',
+    this.lanes = const [],
     this.laneAlertDistance = 0,
     this.speedKmh = 0,
     this.limitKmh,
@@ -133,7 +138,8 @@ class _Pose {
 /// Put the phone in its stand facing the road.
 class ArScreen extends StatefulWidget {
   final ValueNotifier<ArInfo> info;
-  const ArScreen({super.key, required this.info});
+  final void Function(String)? onSpeak;
+  const ArScreen({super.key, required this.info, this.onSpeak});
 
   @override
   State<ArScreen> createState() => _ArScreenState();
@@ -166,6 +172,14 @@ class _ArScreenState extends State<ArScreen>
   double _yawAuto = 0, _pitchAuto = 0, _lateral = 0; // deg, deg, m
   DateTime _laneSeen = DateTime(2000);
   _Pose? _pose;
+
+  // Which lane I'm in (0 = leftmost), from all the lane lines in view.
+  final List<int> _laneHist = [];
+  int? _myLane;
+  int _laneTotal = 0;
+  double _laneW = 3.5;
+  DateTime _multiSeen = DateTime(2000);
+  String _spokenKey = '';
 
   @override
   void initState() {
@@ -301,6 +315,7 @@ class _ArScreenState extends State<ArScreen>
       if (res == null) return;
       _lanes = res;
       _learn(res, pose);
+      _estimateLane(res, pose);
     } catch (_) {
     } finally {
       _busy = false;
@@ -354,6 +369,121 @@ class _ArScreenState extends State<ArScreen>
     final pitchTarget = (eTrue - eGrav) * 180 / math.pi;
     _yawAuto += ((yawTarget.clamp(-15.0, 15.0)) - _yawAuto) * 0.08;
     _pitchAuto += ((pitchTarget.clamp(-12.0, 12.0)) - _pitchAuto) * 0.08;
+  }
+
+  // ---- Lane advice -----------------------------------------------------------
+
+  void _estimateLane(LaneResult res, _Pose pose) {
+    if (res.all.length < 2) return;
+    final yr = res.height * 0.85;
+    final lat = <double>[];
+    for (final ln in res.all) {
+      final x = pose.groundLateral(_toScreen(res, ln.xAt(yr), yr));
+      if (x != null && x.abs() < 16) lat.add(x);
+    }
+    lat.sort();
+    final lefts = lat.where((x) => x < 0).toList();
+    final rights = lat.where((x) => x > 0).toList();
+    if (lefts.isEmpty || rights.isEmpty) return;
+    final w = rights.first - lefts.last;
+    if (w < 2.4 || w > 5.0) return;
+    _laneW += (w - _laneW) * 0.2;
+    // Count lines spaced like lanes, going outwards from my lane.
+    int chain(Iterable<double> xs) {
+      var n = 0;
+      double? prev;
+      for (final x in xs) {
+        if (prev == null) {
+          n = 1;
+          prev = x;
+          continue;
+        }
+        final gap = (x - prev).abs();
+        if (gap < _laneW * 0.6) continue; // double line / noise
+        if (gap > _laneW * 1.5) break; // gap: unsure beyond this
+        n++;
+        prev = x;
+      }
+      return n;
+    }
+
+    final lanesLeft = chain(lefts.reversed) - 1;
+    final lanesRight = chain(rights) - 1;
+    final visible = lanesLeft + lanesRight + 1;
+    final info = widget.info.value;
+    final n = info.lanes.length > 1 ? info.lanes.length : visible;
+    if (n < 2) return;
+    var idx = lanesLeft;
+    if (visible < n && lanesRight < lanesLeft) idx = n - 1 - lanesRight;
+    idx = idx.clamp(0, n - 1).toInt();
+    _laneHist.add(idx);
+    if (_laneHist.length > 9) _laneHist.removeAt(0);
+    final counts = <int, int>{};
+    for (final i in _laneHist) {
+      counts[i] = (counts[i] ?? 0) + 1;
+    }
+    _myLane = counts.entries.reduce((a, b) => a.value >= b.value ? a : b).key;
+    _laneTotal = n;
+    _multiSeen = DateTime.now();
+  }
+
+  /// Lanes that lead to the destination at the next junction.
+  Set<int> _targets(ArInfo info, int n) {
+    if (n < 2) return const {};
+    if (info.lanes.length == n && info.lanes.any((l) => l.active)) {
+      return {
+        for (var i = 0; i < n; i++)
+          if (info.lanes[i].active) i
+      };
+    }
+    if (info.distanceToManeuver > 800) return const {};
+    final mod = info.modifier ?? '';
+    final type = info.type ?? '';
+    if (type == 'arrive') return const {};
+    if (mod == 'uturn' || mod.contains('left')) return {0};
+    if (mod.contains('right')) return {n - 1};
+    return const {};
+  }
+
+  String _lanes1(int k, bool right) {
+    final side = right ? tr('اليمين', 'the right') : tr('اليسار', 'the left');
+    if (!L10n.ar) {
+      return 'Move $k lane${k > 1 ? 's' : ''} to $side';
+    }
+    if (k == 1) return 'انتقل مساراً واحداً إلى $side';
+    if (k == 2) return 'انتقل مسارين إلى $side';
+    return 'انتقل $k مسارات إلى $side';
+  }
+
+  /// (advice text, lanes to move (+ right), lanes total, my lane, targets)
+  (String, int, int, int?, Set<int>) _advice(ArInfo info) {
+    final fresh = DateTime.now().difference(_multiSeen).inMilliseconds < 1500;
+    final n = info.lanes.length > 1
+        ? info.lanes.length
+        : (fresh ? _laneTotal : 0);
+    final targets = _targets(info, n);
+    if (targets.isEmpty) return ('', 0, n, fresh ? _myLane : null, targets);
+    final my = fresh ? _myLane : null;
+    if (my == null) {
+      final allRight = targets.every((t) => t >= n / 2);
+      final allLeft = targets.every((t) => t < n / 2);
+      final txt = allRight
+          ? tr('الزم المسار الأيمن', 'Keep to the right lane')
+          : allLeft
+              ? tr('الزم المسار الأيسر', 'Keep to the left lane')
+              : '';
+      return (txt, 0, n, null, targets);
+    }
+    if (targets.contains(my)) {
+      return (tr('أنت في المسار الصحيح', 'You are in the right lane'), 0, n,
+          my, targets);
+    }
+    var best = targets.first;
+    for (final t in targets) {
+      if ((t - my).abs() < (best - my).abs()) best = t;
+    }
+    final k = best - my;
+    return (_lanes1(k.abs(), k > 0), k, n, my, targets);
   }
 
   // ---- Calibration -----------------------------------------------------------
@@ -514,6 +644,14 @@ class _ArScreenState extends State<ArScreen>
       }
     }
     final merging = fresh && (lanes?.converging ?? false);
+    final (advice, move, nLanes, myLane, targets) = _advice(info);
+    if (move != 0 && info.distanceToManeuver < 900) {
+      final key = '${info.maneuverAlong.round()}:$move';
+      if (key != _spokenKey) {
+        _spokenKey = key;
+        widget.onSpeak?.call(advice);
+      }
+    }
     final alert = info.laneAlert.isNotEmpty
         ? '${info.laneAlert} · ${formatDistance(info.laneAlertDistance)}'
         : merging
@@ -553,12 +691,29 @@ class _ArScreenState extends State<ArScreen>
                   info: info,
                   pose: pose,
                   lateral: _lateral,
+                  laneChange: move * _laneW,
                   seenLanes: seen,
                   merging: merging,
                 ),
               ),
             ),
           _Hud(info: info, drawGuide: pose == null, alert: alert),
+          if (advice.isNotEmpty)
+            SafeArea(
+              child: Padding(
+                padding: EdgeInsets.only(top: alert.isEmpty ? 150 : 205),
+                child: Align(
+                  alignment: Alignment.topCenter,
+                  child: _LaneAdvice(
+                    text: advice,
+                    move: move,
+                    total: nLanes,
+                    mine: myLane,
+                    targets: targets,
+                  ),
+                ),
+              ),
+            ),
           SafeArea(
             child: Align(
               alignment: AlignmentDirectional.topEnd,
@@ -893,12 +1048,14 @@ class _GeoArPainter extends CustomPainter {
   final ArInfo info;
   final _Pose pose;
   final double lateral; // m, + = right
+  final double laneChange; // m to the recommended lane, + = right
   final List<(Offset, Offset)> seenLanes;
   final bool merging;
   _GeoArPainter({
     required this.info,
     required this.pose,
     required this.lateral,
+    this.laneChange = 0,
     required this.seenLanes,
     required this.merging,
   });
@@ -931,8 +1088,11 @@ class _GeoArPainter extends CustomPainter {
     // Path into the seen lane near the car, back to the route by the turn.
     double shift(double a) {
       final d = a - along;
-      if (d < 80) return lateral;
-      return lateral * math.max(0, 1 - (d - 80) / 70);
+      // Smooth lane change into the recommended lane (12 m → 45 m ahead).
+      final t = ((d - 12) / 33).clamp(0.0, 1.0);
+      final s = lateral + laneChange * t * t * (3 - 2 * t);
+      if (d < 80) return s;
+      return s * math.max(0, 1 - (d - 80) / 70);
     }
 
     const half = 0.8;
@@ -1047,4 +1207,88 @@ class _GeoArPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_GeoArPainter old) => true;
+}
+
+
+/// Lane picture: one box per lane, the car in my lane, green = lanes to use.
+class _LaneAdvice extends StatelessWidget {
+  final String text;
+  final int move, total;
+  final int? mine;
+  final Set<int> targets;
+  const _LaneAdvice(
+      {required this.text,
+      required this.move,
+      required this.total,
+      required this.mine,
+      required this.targets});
+
+  @override
+  Widget build(BuildContext context) {
+    final ok = move == 0 && mine != null;
+    final color = ok ? const Color(0xFF19B36B) : const Color(0xFF2F80ED);
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      margin: const EdgeInsets.symmetric(horizontal: 16),
+      decoration: BoxDecoration(
+        color: kNavPanel,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: color, width: 2),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(
+                ok
+                    ? Icons.check_circle
+                    : move > 0
+                        ? Icons.arrow_forward
+                        : move < 0
+                            ? Icons.arrow_back
+                            : Icons.add_road,
+                color: color,
+                size: 26),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(text,
+                  style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800)),
+            ),
+          ]),
+          if (total >= 2 && total <= 8)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              // Lanes are always drawn left → right.
+              child: Directionality(
+                textDirection: TextDirection.ltr,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (var i = 0; i < total; i++)
+                      Container(
+                        width: 38,
+                        height: 34,
+                        margin: const EdgeInsets.symmetric(horizontal: 2),
+                        decoration: BoxDecoration(
+                          color: targets.contains(i)
+                              ? const Color(0xFF19B36B)
+                              : const Color(0x33FFFFFF),
+                          borderRadius: BorderRadius.circular(7),
+                        ),
+                        child: i == mine
+                            ? const Icon(Icons.directions_car,
+                                color: Colors.white, size: 22)
+                            : null,
+                      ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }

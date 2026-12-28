@@ -14,8 +14,10 @@ class LaneResult {
   final int roiTop; // first row searched (just under the horizon)
   final LaneLine? left, right;
   final bool converging; // lines meet on the road ahead → lanes merge
+  /// Every lane line found in this frame (also the lanes further out).
+  final List<LaneLine> all;
   const LaneResult(this.width, this.height, this.roiTop, this.left, this.right,
-      this.converging);
+      this.converging, [this.all = const []]);
 }
 
 /// Finds painted lane lines in camera frames (pure Dart, small image):
@@ -134,6 +136,37 @@ class LaneDetector {
     }
 
     final nl = best(true), nr = best(false);
+
+    // All lines: local peaks, strongest first, that point at the same
+    // vanishing point as the two nearest lines.
+    final all = <LaneLine>[];
+    if (nl != null && nr != null && (nl.a - nr.a).abs() > 1e-3) {
+      final yv = (nr.b - nl.b) / (nl.a - nr.a);
+      final xv = nl.xAt(yv);
+      final cands = <(int, LaneLine)>[];
+      for (var s = 0; s < _slopes.length; s++) {
+        for (var b = 1; b < nb - 1; b++) {
+          final v = acc[s * nb + b];
+          if (v < minVotes) continue;
+          if (v < acc[s * nb + b - 1] || v < acc[s * nb + b + 1]) continue;
+          if (s > 0 && v < acc[(s - 1) * nb + b]) continue;
+          if (s < _slopes.length - 1 && v < acc[(s + 1) * nb + b]) continue;
+          final a = _slopes[s];
+          final xb = b * bin + bin / 2 - pw;
+          final ln = LaneLine(a, xb - a * yBot);
+          if ((ln.xAt(yv) - xv).abs() > 0.15 * pw) continue;
+          cands.add((v, ln));
+        }
+      }
+      cands.sort((x, y) => y.$1.compareTo(x.$1));
+      for (final (_, ln) in cands) {
+        final ok = all.every((o) =>
+            (o.xAt(yBot.toDouble()) - ln.xAt(yBot.toDouble())).abs() > 10 &&
+            (o.xAt(y0.toDouble()) - ln.xAt(y0.toDouble())).abs() > 3);
+        if (ok) all.add(ln);
+        if (all.length >= 7) break;
+      }
+    }
     _l = blend(_l, nl, _lSeen);
     _r = blend(_r, nr, _rSeen);
     if (nl != null) _lSeen = now;
@@ -147,6 +180,6 @@ class LaneDetector {
       final yv = (r.b - l.b) / (l.a - r.a);
       converging = yv > y0 + 0.2 * (yBot - y0) && yv < ph;
     }
-    return LaneResult(pw, ph, y0, l, r, converging);
+    return LaneResult(pw, ph, y0, l, r, converging, all);
   }
 }
