@@ -23,6 +23,7 @@ perms = [
     "android.permission.FOREGROUND_SERVICE_LOCATION",
     "android.permission.WAKE_LOCK",
     "android.permission.POST_NOTIFICATIONS",
+    "android.permission.CAMERA",  # AR driving view
 ]
 for p in perms:
     if p not in m:

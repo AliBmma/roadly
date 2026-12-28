@@ -30,6 +30,9 @@ p["NSLocationWhenInUseUsageDescription"] = (
 p["NSLocationAlwaysAndWhenInUseUsageDescription"] = (
     "يستمر ودّيني بتوجيهك عندما تكون الشاشة مقفلة أو أثناء استخدام CarPlay. "
     "Waddini keeps guiding you while the screen is locked or in CarPlay.")
+p["NSCameraUsageDescription"] = (
+    "يستخدم ودّيني الكاميرا لعرض الاتجاهات فوق الشارع الحقيقي (وضع AR). "
+    "Waddini uses the camera to show directions over the real street (AR view).")
 modes = set(p.get("UIBackgroundModes", []))
 modes.update(["location", "audio"])
 p["UIBackgroundModes"] = sorted(modes)

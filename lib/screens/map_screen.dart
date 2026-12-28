@@ -12,6 +12,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import '../config.dart';
 import '../l10n.dart';
 import '../services/favorites.dart';
+import 'ar_screen.dart';
 import '../settings.dart';
 import 'settings_screen.dart';
 import '../models/nav_route.dart';
@@ -238,6 +239,7 @@ class _MapScreenState extends State<MapScreen> {
           accuracy: p.accuracy, speed: p.speed, heading: p.heading);
       _progress = prog;
       _updateTurnArrow(prog);
+      _updateAr(p, prog);
 
       if (prog.arrived) {
         _onArrived();
@@ -948,6 +950,34 @@ class _MapScreenState extends State<MapScreen> {
     return Color.fromARGB(255, mix(c.r), mix(c.g), mix(c.b)).toARGB32();
   }
 
+  final ValueNotifier<ArInfo> _arInfo = ValueNotifier(const ArInfo());
+
+  void _updateAr(geo.Position p, NavProgress? prog) {
+    if (prog == null) return;
+    final steps = _engine?.route.steps ?? const <NavStep>[];
+    final i = prog.stepIndex;
+    final next = i + 1 < steps.length ? steps[i + 1] : null;
+    final cur = i < steps.length ? steps[i] : null;
+    _arInfo.value = ArInfo(
+      speedKmh: math.max(0, p.speed * 3.6),
+      limitKmh: prog.speedLimitKmh,
+      tolerance: AppSettings.speedWarning ? AppSettings.speedTolerance : 999,
+      distanceToManeuver: prog.distanceToManeuver,
+      instruction: prog.banner?.text ?? next?.instruction ?? cur?.instruction ?? '',
+      street: next?.name ?? '',
+      type: prog.banner?.type ?? next?.maneuverType,
+      modifier: prog.banner?.modifier ?? next?.maneuverModifier,
+      distanceLeft: prog.distanceRemaining,
+      durationLeft: prog.durationRemaining,
+    );
+  }
+
+  void _openAr() {
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => ArScreen(info: _arInfo),
+    ));
+  }
+
   PolylineAnnotationManager? _turnLine;
   PointAnnotationManager? _turnHead;
   int _arrowStep = -1;
@@ -1621,6 +1651,13 @@ class _MapScreenState extends State<MapScreen> {
               bottom: 200,
               child: Column(
                 children: [
+                  NavSquareButton(
+                    icon: Icons.camera_alt,
+                    label: 'AR',
+                    tooltip: tr('الكاميرا مع الاتجاهات', 'Camera with directions'),
+                    onTap: _openAr,
+                  ),
+                  const SizedBox(height: 12),
                   NavSquareButton(
                     icon: Icons.view_in_ar,
                     label: AppSettings.tripFlat ? '2D' : '3D',
