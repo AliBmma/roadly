@@ -1,16 +1,16 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' as ui;
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
 import '../l10n.dart';
 import 'intro_paths.dart';
 
-/// Launch intro for ودّيني (Waddini): a road draws itself and curls into
-/// the letter و (a car drives along it), then دّيني appears beside it to
-/// complete the name, then "WADDINI" and the tagline. Tap to skip.
-/// (و never joins the next letter, so the road-drawn و + دّيني reads right.)
+/// Launch intro for ودّيني (Waddini), a real 3D scene (same as the website):
+/// a car drives as the road is built into the letter و (the real Noto Kufi
+/// letter), with the camera low behind it; then the camera rises and pulls
+/// back to a view from above and دّيني appears beside it. Tap to skip.
 class SplashScreen extends StatefulWidget {
   final Widget next;
   const SplashScreen({super.key, required this.next});
@@ -21,17 +21,18 @@ class SplashScreen extends StatefulWidget {
 
 class _SplashScreenState extends State<SplashScreen>
     with SingleTickerProviderStateMixin {
-  static const _total = 3600; // ms
+  static const _end = 3.6; // seconds
   late final AnimationController _c = AnimationController(
-      vsync: this, duration: const Duration(milliseconds: _total))
+      vsync: this, duration: const Duration(milliseconds: 3600))
     ..forward();
   Timer? _timer;
   bool _left = false;
+  late final _Scene _scene = _Scene();
 
   @override
   void initState() {
     super.initState();
-    _timer = Timer(const Duration(milliseconds: _total + 150), _go);
+    _timer = Timer(const Duration(milliseconds: 3900), _go);
   }
 
   void _go() {
@@ -52,11 +53,8 @@ class _SplashScreenState extends State<SplashScreen>
     super.dispose();
   }
 
-  /// 0..1 progress of a phase that runs from [startMs] for [lenMs].
-  double _phase(double startMs, double lenMs, [Curve curve = Curves.easeOut]) {
-    final t = ((_c.value * _total - startMs) / lenMs).clamp(0.0, 1.0);
-    return curve.transform(t);
-  }
+  double _fade(double t, double start) =>
+      Curves.easeOut.transform(((t - start) / 0.6).clamp(0.0, 1.0));
 
   @override
   Widget build(BuildContext context) {
@@ -68,24 +66,14 @@ class _SplashScreenState extends State<SplashScreen>
         child: AnimatedBuilder(
           animation: _c,
           builder: (context, _) {
-            // Road: the head circle first, then stem + tail.
-            final headP = _phase(200, 1000, const Cubic(.4, 0, .4, 1));
-            final tailP = _phase(1200, 750, const Cubic(.4, 0, .2, 1));
-            const hf = IntroPaths.headFraction;
-            final road = hf * headP + (1 - hf) * tailP;
-            // Camera: close and tilted over the road, then pulls back.
-            final hold = _phase(0, 1130, Curves.linear);
-            final pull = _phase(1130, 1570, const Cubic(.6, 0, .25, 1));
-            final rot = (56 - 10 * hold) * (1 - pull);
-            final zoom = 1 + ((3.3 - 0.6 * hold) - 1) * (1 - pull);
-            final shift = (200 - IntroPaths.headCenter.dx) / 400 * (1 - pull);
-            final rest = _phase(2200, 700);
-            final latin = _phase(2700, 600);
-            final tag = _phase(2900, 600);
+            final t = _c.value * _end;
+            final w = MediaQuery.sizeOf(context).width;
+            final h = MediaQuery.sizeOf(context).height;
+            final below = h * 0.44 + w * 0.19;
             return Container(
               decoration: const BoxDecoration(
                 gradient: RadialGradient(
-                  center: Alignment(0, -0.3),
+                  center: Alignment(0, -0.2),
                   radius: 1.2,
                   colors: [Color(0xFF12305A), Color(0xFF0B1A33), Color(0xFF070E1D)],
                   stops: [0, .45, 1],
@@ -94,23 +82,36 @@ class _SplashScreenState extends State<SplashScreen>
               child: Stack(
                 children: [
                   Positioned.fill(
-                    child: CustomPaint(
-                      painter: _IntroPainter(road: road, rest: rest, latin: latin, rot: rot, zoom: zoom, shift: shift),
+                    child: CustomPaint(painter: _IntroPainter(_scene, t)),
+                  ),
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    top: below + 34,
+                    child: Opacity(
+                      opacity: _fade(t, 2.9),
+                      child: const Text('WADDINI',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                              color: Color(0xFF8FB8FF),
+                              fontSize: 17,
+                              letterSpacing: 9,
+                              fontWeight: FontWeight.w600)),
                     ),
                   ),
-                  Align(
-                    alignment: const Alignment(0, 0.32),
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    top: below + 64,
                     child: Opacity(
-                      opacity: tag,
-                      child: Transform.translate(
-                        offset: Offset(0, 6 * (1 - tag)),
-                        child: Text(
-                          tr('دليلك في شوارع بغداد', "Your guide to Baghdad's streets"),
-                          style: const TextStyle(
-                              color: Color(0xFFC9D4E8),
-                              fontSize: 17,
-                              fontWeight: FontWeight.w600),
-                        ),
+                      opacity: _fade(t, 3.05),
+                      child: Text(
+                        tr('دليلك في شوارع بغداد', "Your guide to Baghdad's streets"),
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                            color: Color(0xFFC9D4E8),
+                            fontSize: 17,
+                            fontWeight: FontWeight.w600),
                       ),
                     ),
                   ),
@@ -120,7 +121,7 @@ class _SplashScreenState extends State<SplashScreen>
                     bottom: 30,
                     child: SafeArea(
                       child: Opacity(
-                        opacity: tag,
+                        opacity: _fade(t, 3.05),
                         child: const Text('Ai Cell',
                             textAlign: TextAlign.center,
                             style: TextStyle(
@@ -141,158 +142,269 @@ class _SplashScreenState extends State<SplashScreen>
   }
 }
 
+/// Road samples in world space: E = design x, N = −design y (on the ground).
+class _Scene {
+  static const n = 240;
+  late final List<Offset> pts;
+  late final double length;
+  final Path rest = IntroPaths.rest();
+
+  _Scene() {
+    final m = IntroPaths.road().computeMetrics().first;
+    length = m.length;
+    pts = [
+      for (var i = 0; i <= n; i++) _flip(m.getTangentForOffset(length * i / n)!.position),
+    ];
+  }
+
+  static Offset _flip(Offset p) => Offset(p.dx, -p.dy);
+
+  /// (x, y, heading) at distance s; straight extension before the start.
+  (double, double, double) at(double s) {
+    if (s <= 0) {
+      final d = pts[1] - pts[0];
+      final l = d.distance;
+      return (pts[0].dx + d.dx / l * s, pts[0].dy + d.dy / l * s, math.atan2(d.dx, d.dy));
+    }
+    final f = math.min(n - 1e-6, s / length * n);
+    final i = f.floor();
+    final t = f - i;
+    final a = pts[i], b = pts[math.min(n, i + 1)];
+    return (a.dx + (b.dx - a.dx) * t, a.dy + (b.dy - a.dy) * t, math.atan2(b.dx - a.dx, b.dy - a.dy));
+  }
+}
+
+class _V {
+  final double x, y, z;
+  const _V(this.x, this.y, this.z);
+  _V operator -(_V o) => _V(x - o.x, y - o.y, z - o.z);
+  double dot(_V o) => x * o.x + y * o.y + z * o.z;
+  _V cross(_V o) => _V(y * o.z - z * o.y, z * o.x - x * o.z, x * o.y - y * o.x);
+  _V norm() {
+    final l = math.sqrt(x * x + y * y + z * z);
+    return l == 0 ? this : _V(x / l, y / l, z / l);
+  }
+
+  static _V lerp(_V a, _V b, double t) =>
+      _V(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t);
+}
+
+typedef _P = (double, double, double); // screen x, screen y, depth
+
 class _IntroPainter extends CustomPainter {
-  final double road, rest, latin;
-  final double rot, zoom, shift; // camera: tilt (deg), zoom, sideways (× width)
-  _IntroPainter(
-      {required this.road,
-      required this.rest,
-      required this.latin,
-      this.rot = 0,
-      this.zoom = 1,
-      this.shift = 0});
+  final _Scene sc;
+  final double t;
+  _IntroPainter(this.sc, this.t);
 
-  @override
-  void paint(Canvas canvas, Size size) {
-    // Fit the 400×300 design box like the website (86% width, max 460).
-    final w = math.min(size.width * 0.86, 460.0);
-    final s = w / 400;
-    final ox = (size.width - w) / 2;
-    final oy = size.height * 0.5 - 190 * s;
-    canvas.save();
-    // 3D camera around the head of و (like the website's CSS perspective).
-    if (rot != 0 || zoom != 1 || shift != 0) {
-      final hx = ox + IntroPaths.headCenter.dx * s,
-          hy = oy + IntroPaths.headCenter.dy * s;
-      final m = Matrix4.identity()
-        ..translate(hx + shift * w, hy)
-        ..setEntry(3, 2, 1 / 620)
-        ..rotateX(rot * math.pi / 180)
-        ..scale(zoom, zoom, 1)
-        ..translate(-hx, -hy);
-      canvas.transform(m.storage);
-    }
-    canvas.translate(ox, oy);
-    canvas.scale(s);
+  static const headA = 0.25, headB = 1.35, tailB = 2.05, riseA = 1.5, riseB = 2.9;
+  static const restA = 2.45;
+  static const center = Offset(200, -178);
+  static const finalH = 400.0;
 
-    // ---- road (drawn up to [road] of its length)
-    canvas.save();
-    const rw = IntroPaths.roadWidth;
-    final metric = IntroPaths.road().computeMetrics().first;
-    final len = metric.length * road;
-    if (len > 0) {
-      final part = metric.extractPath(0, len);
-      // 3D: shadow + side wall (thickness) under the road surface
-      canvas.drawPath(
-          part.shift(const Offset(0, 12)),
-          Paint()
-            ..style = PaintingStyle.stroke
-            ..strokeCap = StrokeCap.round
-            ..strokeWidth = rw + 4
-            ..color = Colors.black.withValues(alpha: .45)
-            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4));
-      for (final (dy, col) in [(8.0, const Color(0xFF1B2131)), (4.0, const Color(0xFF262E42))]) {
-        canvas.drawPath(
-            part.shift(Offset(0, dy)),
-            Paint()
-              ..style = PaintingStyle.stroke
-              ..strokeCap = StrokeCap.round
-              ..strokeWidth = rw + 4
-              ..strokeJoin = StrokeJoin.round
-              ..color = col);
-      }
-      canvas.drawPath(
-          part,
-          Paint()
-            ..style = PaintingStyle.stroke
-            ..strokeCap = StrokeCap.round
-            ..strokeWidth = rw + 12
-            ..color = const Color(0xFF2F80ED).withValues(alpha: .5)
-            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4));
-      canvas.drawPath(
-          part,
-          Paint()
-            ..style = PaintingStyle.stroke
-            ..strokeCap = StrokeCap.round
-            ..strokeWidth = rw + 4
-            ..strokeJoin = StrokeJoin.round
-            ..color = const Color(0xFFE9EDF5));
-      canvas.drawPath(
-          part,
-          Paint()
-            ..style = PaintingStyle.stroke
-            ..strokeCap = StrokeCap.round
-            ..strokeWidth = rw
-            ..strokeJoin = StrokeJoin.round
-            ..shader = ui.Gradient.linear(const Offset(0, 300),
-                const Offset(0, 100), [const Color(0xFF3A4358), const Color(0xFF5A6684)]));
-      // yellow centre dashes
-      final dash = Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = rw * 0.12
-        ..color = const Color(0xFFFFC72C);
-      for (var d = 0.0; d < len; d += 11) {
-        canvas.drawPath(metric.extractPath(d, math.min(d + 6, len)), dash);
-      }
-      // the car driving at the front of the road
-      if (road < 0.98) {
-        final tan = metric.getTangentForOffset(len);
-        if (tan != null) {
-          canvas.save();
-          canvas.translate(tan.position.dx, tan.position.dy);
-          canvas.rotate(-tan.angle + math.pi / 2);
-          final car = Path()
-            ..moveTo(0, -9)
-            ..lineTo(7, 8)
-            ..lineTo(0, 4)
-            ..lineTo(-7, 8)
-            ..close();
-          canvas.drawPath(car, Paint()..color = Colors.white);
-          canvas.drawPath(
-              car,
-              Paint()
-                ..style = PaintingStyle.stroke
-                ..strokeWidth = 2
-                ..strokeJoin = StrokeJoin.round
-                ..color = const Color(0xFF2F80ED));
-          canvas.restore();
-        }
-      }
-    }
+  static double _clamp(double x) => x.clamp(0.0, 1.0).toDouble();
+  static double _ease(double x) =>
+      (x < 0.5 ? 4 * x * x * x : 1 - math.pow(-2 * x + 2, 3) / 2).toDouble();
+  static double _easeOut(double x) => (1 - math.pow(1 - x, 3)).toDouble();
 
-    // ---- rest of the word: دّيني (same font's outlines, exact spacing)
-    if (rest > 0) {
-      canvas.save();
-      canvas.translate(18 * (1 - rest), 0);
-      canvas.drawPath(IntroPaths.rest(),
-          Paint()..color = Colors.white.withValues(alpha: rest));
-      canvas.restore();
-    }
-    canvas.restore();
-
-    // ---- WADDINI
-    if (latin > 0) {
-      final tp = TextPainter(
-        text: TextSpan(
-          text: 'WADDINI',
-          style: TextStyle(
-              fontSize: 17,
-              fontWeight: FontWeight.w600,
-              letterSpacing: 9,
-              color: const Color(0xFF8FB8FF).withValues(alpha: latin)),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      tp.paint(canvas, Offset(200 - tp.width / 2 + 4.5, 278 + 6 * (1 - latin)));
-    }
-    canvas.restore();
+  double _built() {
+    final l = sc.length;
+    const hf = IntroPaths.headFraction;
+    if (t < headB) return hf * l * _ease(_clamp((t - headA) / (headB - headA)));
+    return l * (hf + (1 - hf) * _easeOut(_clamp((t - headB) / (tailB - headB))));
   }
 
   @override
-  bool shouldRepaint(_IntroPainter old) =>
-      old.road != road ||
-      old.rest != rest ||
-      old.latin != latin ||
-      old.rot != rot ||
-      old.zoom != zoom;
+  void paint(Canvas canvas, Size size) {
+    final w = size.width, h = size.height;
+    final s = _built();
+    final k = _ease(_clamp((t - riseA) / (riseB - riseA)));
+    // chase camera: follows the car's smoothed direction
+    final car = sc.at(s), pa = sc.at(s - 14), pb = sc.at(s + 14);
+    final hd = math.atan2(pb.$1 - pa.$1, pb.$2 - pa.$2);
+    final dx = math.sin(hd), dy = math.cos(hd);
+    final chasePos = _V(car.$1 - dx * 46, car.$2 - dy * 46, 26);
+    final chaseTgt = _V(car.$1 + dx * 34, car.$2 + dy * 34, 0);
+    final finPos = _V(center.dx, center.dy, finalH);
+    final finTgt = _V(center.dx, center.dy - 0.001, 0);
+    final pos = _V.lerp(chasePos, finPos, k), tgt = _V.lerp(chaseTgt, finTgt, k);
+    final up = _V.lerp(const _V(0, 0, 1), const _V(0, 1, 0), k).norm();
+    final f = (tgt - pos).norm(), r = f.cross(up).norm(), u = r.cross(f);
+    final fov = (64 - 4 * k) * math.pi / 180;
+    final focal = w / 2 / math.tan(fov / 2);
+    final cy = h * 0.44;
+    _P? proj(double x, double y, double z) {
+      final d = _V(x - pos.x, y - pos.y, z - pos.z);
+      final zc = d.dot(f);
+      if (zc < 0.8) return null;
+      return (w / 2 + focal * d.dot(r) / zc, cy - focal * d.dot(u) / zc, zc);
+    }
+
+    Path polyline(Iterable<Offset> pts, double z) {
+      final path = Path();
+      var pen = false;
+      for (final o in pts) {
+        final p = proj(o.dx, o.dy, z);
+        if (p == null) {
+          pen = false;
+          continue;
+        }
+        if (!pen) {
+          path.moveTo(p.$1, p.$2);
+          pen = true;
+        } else {
+          path.lineTo(p.$1, p.$2);
+        }
+      }
+      return path;
+    }
+
+    // faint ground grid, fades while rising
+    if (k < 0.99) {
+      final grid = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1
+        ..color = const Color(0xFF78A0FF).withValues(alpha: 0.16 * (1 - k));
+      for (var g = -400.0; g <= 800; g += 40) {
+        canvas.drawPath(
+            polyline([for (var q = -400.0; q <= 600; q += 20) Offset(g, -q)], 0), grid);
+        canvas.drawPath(
+            polyline([for (var q = -400.0; q <= 600; q += 20) Offset(q, -g)], 0), grid);
+      }
+    }
+
+    // road built so far: raised surface + side walls, far → near
+    const top = 4.5, half = IntroPaths.roadWidth / 2;
+    final count = math.max(2, (s / sc.length * _Scene.n).ceil());
+    final cen = <Offset>[], lft = <Offset>[], rgt = <Offset>[];
+    for (var i = 0; i <= count; i++) {
+      final a = sc.at(math.min(s, sc.length * i / _Scene.n));
+      final nx = math.cos(a.$3), ny = -math.sin(a.$3);
+      cen.add(Offset(a.$1, a.$2));
+      lft.add(Offset(a.$1 - nx * half, a.$2 - ny * half));
+      rgt.add(Offset(a.$1 + nx * half, a.$2 + ny * half));
+    }
+    final quads = <(List<_P>, Color?, double, int)>[];
+    for (var i = 0; i < cen.length - 1; i++) {
+      List<_P?> q(Offset a, double za, Offset b, double zb, Offset c, double zc, Offset d, double zd) =>
+          [proj(a.dx, a.dy, za), proj(b.dx, b.dy, zb), proj(c.dx, c.dy, zc), proj(d.dx, d.dy, zd)];
+      final tl = q(lft[i], top, lft[i + 1], top, rgt[i + 1], top, rgt[i], top);
+      final wl = q(lft[i], 0, lft[i + 1], 0, lft[i + 1], top, lft[i], top);
+      final wr = q(rgt[i], 0, rgt[i + 1], 0, rgt[i + 1], top, rgt[i], top);
+      for (final (qq, col) in [
+        (wl, const Color(0xFF161C2B)),
+        (wr, const Color(0xFF1E2537)),
+        (tl, null),
+      ]) {
+        if (qq.any((p) => p == null)) continue;
+        final v = qq.map((p) => p!).toList();
+        final depth = (v[0].$3 + v[1].$3 + v[2].$3 + v[3].$3) / 4 + (col == null ? 0 : 0.01);
+        quads.add((v, col, depth, i));
+      }
+    }
+    quads.sort((a, b) => b.$3.compareTo(a.$3));
+    final ref = k < 0.5 ? proj(car.$1, car.$2, 0) : proj(center.dx, center.dy, 0);
+    final scale = ref == null ? 1.0 : focal / ref.$3;
+    // soft blue glow under the road
+    if (s > 12) {
+      canvas.drawPath(
+          polyline(cen, 0),
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeCap = StrokeCap.round
+            ..strokeJoin = StrokeJoin.round
+            ..strokeWidth = IntroPaths.roadWidth * 1.5 * scale
+            ..color = const Color(0xFF2F80ED).withValues(alpha: 0.12 + 0.25 * k)
+            ..maskFilter = MaskFilter.blur(BlurStyle.normal, 12 * (0.4 + 0.6 * k)));
+    }
+    for (final (q, col, _, i) in quads) {
+      final path = Path()..moveTo(q[0].$1, q[0].$2);
+      for (var m = 1; m < 4; m++) {
+        path.lineTo(q[m].$1, q[m].$2);
+      }
+      path.close();
+      final c = col ?? (i.isOdd ? const Color(0xFF4B556F) : const Color(0xFF4D5772));
+      canvas.drawPath(path, Paint()..color = c);
+      if (col == null) {
+        canvas.drawPath(
+            path,
+            Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 0.8
+              ..color = c);
+      }
+    }
+    // white edges + yellow centre dashes
+    final edgePaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = math.max(1.2, 1.6 * scale)
+      ..color = const Color(0xFFE9EDF5);
+    canvas.drawPath(polyline(lft, top + 0.05), edgePaint);
+    canvas.drawPath(polyline(rgt, top + 0.05), edgePaint);
+    final dash = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = math.max(1.0, 1.8 * scale)
+      ..color = const Color(0xFFFFC72C);
+    for (final m in polyline(cen, top + 0.05).computeMetrics()) {
+      final on = 6 * scale, off = 5 * scale;
+      for (var d = 0.0; d < m.length; d += on + off) {
+        canvas.drawPath(m.extractPath(d, math.min(d + on, m.length)), dash);
+      }
+    }
+
+    // the car at the front of the road
+    if (s < sc.length - 0.5 || t < tailB + 0.15) {
+      final hd2 = car.$3, fx = math.sin(hd2), fy = math.cos(hd2);
+      final nx = math.cos(hd2), ny = -math.sin(hd2);
+      const z = top + 0.3, sz = 5.5;
+      final pts = [
+        proj(car.$1 + fx * sz, car.$2 + fy * sz, z),
+        proj(car.$1 - fx * sz * .8 + nx * sz * .75, car.$2 - fy * sz * .8 + ny * sz * .75, z),
+        proj(car.$1 - fx * sz * .35, car.$2 - fy * sz * .35, z),
+        proj(car.$1 - fx * sz * .8 - nx * sz * .75, car.$2 - fy * sz * .8 - ny * sz * .75, z),
+      ];
+      if (pts.every((p) => p != null)) {
+        final path = Path()..moveTo(pts[0]!.$1, pts[0]!.$2);
+        for (final p in pts.skip(1)) {
+          path.lineTo(p!.$1, p.$2);
+        }
+        path.close();
+        canvas.drawPath(
+            path,
+            Paint()
+              ..color = const Color(0xFF2F80ED)
+              ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6));
+        canvas.drawPath(path, Paint()..color = Colors.white);
+        canvas.drawPath(
+            path,
+            Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 1.5
+              ..color = const Color(0xFF2F80ED));
+      }
+    }
+
+    // rest of the word on the ground once seen from above
+    final a = _clamp((t - restA) / 0.6);
+    if (a > 0) {
+      final o = proj(0, 0, 0), ex = proj(1, 0, 0), ey = proj(0, -1, 0);
+      if (o != null && ex != null && ey != null) {
+        final m = Float64List.fromList([
+          ex.$1 - o.$1, ex.$2 - o.$2, 0, 0, //
+          ey.$1 - o.$1, ey.$2 - o.$2, 0, 0, //
+          0, 0, 1, 0, //
+          o.$1 + 14 * (1 - _easeOut(a)), o.$2, 0, 1,
+        ]);
+        canvas.save();
+        canvas.transform(m);
+        canvas.drawPath(
+            sc.rest, Paint()..color = Colors.white.withValues(alpha: _easeOut(a)));
+        canvas.restore();
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_IntroPainter old) => old.t != t;
 }
