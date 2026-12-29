@@ -8,6 +8,12 @@ on:
 permissions:
   contents: write
 
+# Only the newest push builds; an older build still running is cancelled,
+# so an older APK can never overwrite a newer one in the release.
+concurrency:
+  group: build-apk
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
