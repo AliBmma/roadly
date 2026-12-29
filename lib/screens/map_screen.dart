@@ -1407,7 +1407,7 @@ class _MapScreenState extends State<MapScreen> {
     if (here == null || dest == null || engine == null || _rerouting) return;
     final now = DateTime.now();
     if (reason == 'off' &&
-        now.difference(_lastReroute) < const Duration(seconds: 6)) {
+        now.difference(_lastReroute) < const Duration(seconds: 3)) {
       return;
     }
     _lastReroute = now;

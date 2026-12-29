@@ -322,10 +322,11 @@
   let mode = 'browse';
   let dest = null, routes = [], sel = 0;
   const DIR = 'https://api.mapbox.com/directions/v5/mapbox/driving-traffic/';
-  async function fetchRoutes(from, to) {
+  async function fetchRoutes(from, to, headingDeg) {
     const url = `${DIR}${from[0]},${from[1]};${to[0]},${to[1]}?alternatives=true&geometries=geojson&overview=full&steps=true` +
       `&banner_instructions=true&voice_instructions=true&voice_units=metric&language=${lang}` +
-      `&annotations=congestion,maxspeed&access_token=${TOKEN}` + (exclude().length ? `&exclude=${exclude().join(',')}` : '');
+      `&annotations=congestion,maxspeed&access_token=${TOKEN}` + (exclude().length ? `&exclude=${exclude().join(',')}` : '') +
+      (headingDeg != null ? `&bearings=${Math.round(headingDeg) % 360},45;` : '');
     const d = await (await fetch(url)).json();
     if (!d.routes?.length) throw new Error(d.message || 'no route');
     return d.routes;
@@ -503,15 +504,17 @@
   };
   map.on('rotate', () => { $('compass').firstChild.style.transform = `rotate(${-map.getBearing()}deg)`; });
 
-  let rerouting = false;
+  let rerouting = false, lastReroute = 0;
   async function reroute() {
-    if (rerouting || !pos || !dest) return;
+    if (rerouting || !pos || !dest || Date.now() - lastReroute < 3000) return;
     rerouting = true;
+    lastReroute = Date.now();
     toast(tr('جارٍ تغيير المسار…', 'Rerouting…'));
     speak(tr('جارٍ تغيير المسار', 'Rerouting'));
     try {
-      const r = await fetchRoutes([pos.lng, pos.lat], [dest.lng, dest.lat]);
-      if (mode === 'nav') { nav = prepare(r[0]); routes = [r[0]]; sel = 0; drawRoutes(); }
+      // Keep going the way we drive (no "turn around" routes).
+      const r = await fetchRoutes([pos.lng, pos.lat], [dest.lng, dest.lat], hasCourse && (pos.speed || 0) > 2 ? course : null);
+      if (mode === 'nav') { nav = prepare(r[0]); routes = [r[0]]; sel = 0; drawRoutes(); navUpdate(); }
     } catch (_) {}
     rerouting = false;
   }
@@ -521,8 +524,14 @@
     if (!n || !pos) return;
     const s = snap(n, [pos.lng, pos.lat]);
     n.seg = s.seg;
-    n.off = s.d > Math.max(40, (pos.acc || 0) * 1.2) ? n.off + 1 : 0;
-    if (n.off >= 3) { n.off = 0; reroute(); }
+    // Off the route: clearly away for 2 fixes, or driving a different
+    // direction than the route while drifting away (took another branch).
+    const segB = bearing(n.coords[s.seg], n.coords[s.seg + 1]);
+    const diverging = (pos.speed || 0) > 4 && hasCourse && s.d > 12 &&
+      Math.abs(angDiff(course, segB)) > 30 && s.d > (n.lastD || 0);
+    n.lastD = s.d;
+    n.off = s.d > Math.max(25, (pos.acc || 0) * 1.2) || diverging ? n.off + 1 : 0;
+    if (n.off >= 2) { n.off = 0; reroute(); }
     const along = s.along;
     const left = n.total - along;
     if (left < 25) return endNav(true);

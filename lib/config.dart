@@ -22,7 +22,7 @@ class AppConfig {
   static const defaultLng = 44.3661;
 
   // Navigation tuning.
-  static const offRouteMeters = 45.0;
+  static const offRouteMeters = 25.0;
   static const fasterRouteCheck = Duration(minutes: 2);
   static const fasterRouteMinSavingSec = 90;
   static const reportAlertMeters = 600.0;

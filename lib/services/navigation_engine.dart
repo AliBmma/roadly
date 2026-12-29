@@ -49,6 +49,7 @@ class NavigationEngine {
   NavRoute route;
   int _segment = 0;
   int _offRouteHits = 0;
+  double _lastOffDistance = 0;
   int _wrongWayHits = 0;
   final Set<String> _spoken = {};
 
@@ -114,14 +115,24 @@ class NavigationEngine {
     final total = route.geometryLength;
     final remaining = math.max(0.0, total - along);
 
-    // 2. Off-route detection (needs a few consecutive bad fixes).
-    final threshold = math.max(AppConfig.offRouteMeters, accuracy * 1.5);
-    if (proj.distance > threshold) {
+    // 2. Off-route detection — fast, so a different road is noticed quickly:
+    //  • 2 fixes in a row clearly away from the route, or
+    //  • driving in a different direction than the route (took another
+    //    branch at a fork / exit) while already drifting away from it.
+    final threshold = math.max(AppConfig.offRouteMeters, accuracy * 1.2);
+    final segB = bearing(coords[bestSeg], coords[bestSeg + 1]);
+    final diverging = speed > 4 &&
+        heading >= 0 &&
+        proj.distance > 12 &&
+        ((heading - segB + 540) % 360 - 180).abs() > 30 &&
+        proj.distance > _lastOffDistance;
+    _lastOffDistance = proj.distance;
+    if (proj.distance > threshold || diverging) {
       _offRouteHits++;
     } else {
       _offRouteHits = 0;
     }
-    final offRoute = _offRouteHits >= 3;
+    final offRoute = _offRouteHits >= 2;
 
     // Wrong way: moving clearly against the direction of the route.
     final segBearing = bearing(coords[bestSeg], coords[bestSeg + 1]);
