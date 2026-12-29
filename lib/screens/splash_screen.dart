@@ -303,7 +303,7 @@ class _IntroPainter extends CustomPainter {
     }
     quads.sort((a, b) => b.$3.compareTo(a.$3));
     final ref = k < 0.5 ? proj(car.$1, car.$2, 0) : proj(center.dx, center.dy, 0);
-    final scale = ref == null ? 1.0 : focal / ref.$3;
+    final scale = math.min(2.2, ref == null ? 1.0 : focal / ref.$3);
     // soft blue glow under the road
     if (s > 12) {
       canvas.drawPath(
