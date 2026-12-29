@@ -672,6 +672,9 @@
     h: +(localStorage.getItem('ar.h') || 1.3),
   };
   let arOn = false, arStream = null, tilt = { beta: 90, gamma: 0, ok: false };
+  // World-locked camera direction (compass), so the path stays on the street
+  // when the phone turns. Null until the phone reports an absolute heading.
+  let camHeading = null;
   let fix = null; // { along, t, speed }
   function onOrient(e) {
     if (e.beta == null) return;
@@ -679,6 +682,19 @@
     tilt.beta += (e.beta - tilt.beta) * k;
     tilt.gamma += (e.gamma - tilt.gamma) * k;
     tilt.ok = true;
+    let h = null;
+    if (typeof e.webkitCompassHeading === 'number') {
+      h = e.webkitCompassHeading; // iPhone: true compass heading
+    } else if ((e.absolute || e.type === 'deviceorientationabsolute') && e.alpha != null) {
+      // Direction of the back camera (-z) from alpha/beta/gamma.
+      const A = rad(e.alpha), B = rad(e.beta), G = rad(e.gamma || 0);
+      const vx = -(Math.cos(A) * Math.sin(G) + Math.sin(A) * Math.sin(B) * Math.cos(G));
+      const vy = -(Math.sin(A) * Math.sin(G) - Math.cos(A) * Math.sin(B) * Math.cos(G));
+      if (vx * vx + vy * vy > 1e-3) h = (deg(Math.atan2(vx, vy)) + 360) % 360;
+    }
+    if (h != null) {
+      camHeading = camHeading == null ? h : (camHeading + angDiff(camHeading, h) * 0.2 + 360) % 360;
+    }
   }
   async function openAr() {
     if (!nav) return;
@@ -688,6 +704,7 @@
       }
     } catch (_) {}
     window.addEventListener('deviceorientation', onOrient);
+    window.addEventListener('deviceorientationabsolute', onOrient);
     try {
       arStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
       $('arVideo').srcObject = arStream;
@@ -705,6 +722,7 @@
     $('ar').hidden = true;
     $('arCalPanel').hidden = true;
     window.removeEventListener('deviceorientation', onOrient);
+    window.removeEventListener('deviceorientationabsolute', onOrient);
     arStream?.getTracks().forEach((t) => t.stop());
     arStream = null;
   }
@@ -741,7 +759,8 @@
     const kx = 111320 * Math.cos(rad(o[1])), ky = 110540;
     const local = (p) => [(p[0] - o[0]) * kx, (p[1] - o[1]) * ky];
     const a2 = local(pointAlong(n, along + 12));
-    const psi = Math.atan2(a2[0], a2[1]) + rad(cal.yaw);
+    // Camera direction: compass when available (world-locked), otherwise the road.
+    const psi = (camHeading != null ? rad(camHeading) : Math.atan2(a2[0], a2[1])) + rad(cal.yaw);
     // Portrait phone in a stand: beta 90 = upright; less = looking down.
     const elev = rad((tilt.ok ? tilt.beta : 90) - 90);
     const roll = rad(tilt.ok ? -tilt.gamma : 0);

@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:camera/camera.dart';
@@ -16,8 +17,11 @@ class LaneResult {
   final bool converging; // lines meet on the road ahead → lanes merge
   /// Every lane line found in this frame (also the lanes further out).
   final List<LaneLine> all;
+  /// Edges of the road surface itself (works without lane markings).
+  final LaneLine? roadLeft, roadRight;
   const LaneResult(this.width, this.height, this.roiTop, this.left, this.right,
-      this.converging, [this.all = const []]);
+      this.converging,
+      [this.all = const [], this.roadLeft, this.roadRight]);
 }
 
 /// Finds painted lane lines in camera frames (pure Dart, small image):
@@ -25,7 +29,94 @@ class LaneResult {
 /// side of the car, smoothed over frames.
 class LaneDetector {
   static const _pw = 144; // processing width (portrait)
-  LaneLine? _l, _r;
+  LaneLine? _l, _r, _rl, _rr;
+  DateTime _roadSeen = DateTime(2000);
+
+  /// Road surface: colour of the patch just in front of the car, then scan
+  /// each row sideways until the surface ends (kerb, sand, wall, parked
+  /// cars). Thin bright lane marks are skipped. Fits a line to each side.
+  (LaneLine?, LaneLine?) _roadEdges(
+      Uint8List g, int pw, int ph, int y0, int yBot) {
+    var sum = 0.0, sum2 = 0.0, n = 0;
+    for (var y = yBot - 6; y <= yBot; y++) {
+      for (var x = (pw * 0.4).round(); x < (pw * 0.6).round(); x++) {
+        final v = g[y * pw + x].toDouble();
+        sum += v;
+        sum2 += v * v;
+        n++;
+      }
+    }
+    if (n == 0) return (null, null);
+    final mu = sum / n;
+    final sd = math.sqrt(math.max(0, sum2 / n - mu * mu));
+    final thr = math.max(22.0, 2.5 * sd);
+    bool road(int x, int y) => (g[y * pw + x] - mu).abs() < thr;
+    int? scan(int y, int x0, int dir) {
+      var x = x0;
+      while (x > 1 && x < pw - 2) {
+        x += dir;
+        if (road(x, y)) continue;
+        // Off-road pixel: a thin mark if the surface comes back within 6 px.
+        var back = -1;
+        for (var k = 1; k <= 6; k++) {
+          final xx = x + dir * k;
+          if (xx <= 1 || xx >= pw - 2) break;
+          if (road(xx, y) && road(xx + dir, y) && road(xx + 2 * dir, y)) {
+            back = xx;
+            break;
+          }
+        }
+        if (back < 0) return x;
+        x = back;
+      }
+      return null; // surface reaches the image edge
+    }
+
+    final ly = <double>[], lx = <double>[], ry = <double>[], rx = <double>[];
+    var cx = pw ~/ 2;
+    for (var y = yBot; y > y0; y -= 2) {
+      if (!road(cx, y)) break; // something in front (car) – stop here
+      final l = scan(y, cx, -1), r = scan(y, cx, 1);
+      if (l != null) {
+        ly.add(y.toDouble());
+        lx.add(l.toDouble());
+      }
+      if (r != null) {
+        ry.add(y.toDouble());
+        rx.add(r.toDouble());
+      }
+      if (l != null && r != null) cx = (l + r) ~/ 2;
+    }
+    LaneLine? fit(List<double> ys, List<double> xs) {
+      if (ys.length < 8) return null;
+      LaneLine? once(List<int> idx) {
+        var sy = 0.0, sx = 0.0, syy = 0.0, sxy = 0.0;
+        for (final i in idx) {
+          sy += ys[i];
+          sx += xs[i];
+          syy += ys[i] * ys[i];
+          sxy += ys[i] * xs[i];
+        }
+        final m = idx.length.toDouble();
+        final den = m * syy - sy * sy;
+        if (den.abs() < 1e-6) return null;
+        final a = (m * sxy - sy * sx) / den;
+        return LaneLine(a, (sx - a * sy) / m);
+      }
+
+      var idx = List<int>.generate(ys.length, (i) => i);
+      var ln = once(idx);
+      if (ln == null) return null;
+      idx = idx.where((i) => (ln!.xAt(ys[i]) - xs[i]).abs() < 6).toList();
+      if (idx.length < 8) return null;
+      ln = once(idx);
+      if (ln == null || ln.a.abs() > 4) return null;
+      return ln;
+    }
+
+    return (fit(ly, lx), fit(ry, rx));
+  }
+
   DateTime _lSeen = DateTime(2000), _rSeen = DateTime(2000);
 
   static final List<double> _slopes = [
@@ -180,6 +271,21 @@ class LaneDetector {
       final yv = (r.b - l.b) / (l.a - r.a);
       converging = yv > y0 + 0.2 * (yBot - y0) && yv < ph;
     }
-    return LaneResult(pw, ph, y0, l, r, converging, all);
+    final (rl, rr) = _roadEdges(g, pw, ph, y0, yBot);
+    LaneLine? soft(LaneLine? old, LaneLine? fresh) {
+      if (fresh == null) return old;
+      if (old == null || now.difference(_roadSeen).inMilliseconds > 900) {
+        return fresh;
+      }
+      return LaneLine(old.a + (fresh.a - old.a) * 0.3, old.b + (fresh.b - old.b) * 0.3);
+    }
+    _rl = soft(_rl, rl);
+    _rr = soft(_rr, rr);
+    if (rl != null || rr != null) _roadSeen = now;
+    if (now.difference(_roadSeen).inMilliseconds > 1200) {
+      _rl = null;
+      _rr = null;
+    }
+    return LaneResult(pw, ph, y0, l, r, converging, all, _rl, _rr);
   }
 }

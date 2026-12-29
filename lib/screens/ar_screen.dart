@@ -156,6 +156,11 @@ class _ArScreenState extends State<ArScreen>
   double _gx = 0, _gy = 1, _gz = 0; // unit "up" vector in device axes
   StreamSubscription<AccelerometerEvent>? _acc;
   StreamSubscription<GyroscopeEvent>? _gyro;
+  StreamSubscription<MagnetometerEvent>? _mag;
+  double _mx = 0, _my = 0, _mz = 0;
+  bool _magOk = false;
+  static const _declination = 5.0; // magnetic → true north in Baghdad (°)
+  DateTime _roadSeenAt = DateTime(2000);
   bool _gyroOk = false;
   DateTime? _gyroLast;
   double? _psiEst; // fused heading (radians)
@@ -198,6 +203,15 @@ class _ArScreenState extends State<ArScreen>
       _gz += (e.z / n - _gz) * k;
       _normUp();
     });
+    _mag = magnetometerEventStream(samplingPeriod: SensorInterval.gameInterval)
+        .listen((e) {
+      const k = 0.1;
+      _mx += (e.x - _mx) * k;
+      _my += (e.y - _my) * k;
+      _mz += (e.z - _mz) * k;
+      final f = math.sqrt(_mx * _mx + _my * _my + _mz * _mz);
+      _magOk = f > 15 && f < 90; // µT; outside this the field is disturbed
+    }, onError: (_) => _magOk = false, cancelOnError: true);
     _gyro = gyroscopeEventStream(samplingPeriod: SensorInterval.gameInterval)
         .listen((e) {
       final now = DateTime.now();
@@ -238,6 +252,25 @@ class _ArScreenState extends State<ArScreen>
     _gx /= n;
     _gy /= n;
     _gz /= n;
+  }
+
+  /// Heading (radians, clockwise from true north) the back camera points,
+  /// tilt-compensated from gravity + magnetic field. Null if unusable.
+  double? _compassHeading() {
+    if (!_magOk) return null;
+    // East = M × Up, North = Up × East (phone axes).
+    final ux = _gx, uy = _gy, uz = _gz;
+    var ex = _my * uz - _mz * uy, ey = _mz * ux - _mx * uz, ez = _mx * uy - _my * ux;
+    final en = math.sqrt(ex * ex + ey * ey + ez * ez);
+    if (en < 1e-3) return null;
+    ex /= en;
+    ey /= en;
+    ez /= en;
+    final nz = ux * ey - uy * ex;
+    // Camera looks along -z.
+    final east = -ez, north = -nz;
+    if (east * east + north * north < 1e-4) return null; // pointing straight down/up
+    return math.atan2(east, north) + _declination * math.pi / 180;
   }
 
   static double _wrap(double a) {
@@ -324,6 +357,20 @@ class _ArScreenState extends State<ArScreen>
 
   void _learn(LaneResult res, _Pose pose) {
     final info = widget.info.value;
+    // Road surface edges: keep the path on the street even without lines.
+    final yr0 = res.height * 0.88;
+    final rl = res.roadLeft, rr = res.roadRight;
+    if (rl != null || rr != null) {
+      _roadSeenAt = DateTime.now();
+      final xl = rl == null ? null : pose.groundLateral(_toScreen(res, rl.xAt(yr0), yr0));
+      final xr = rr == null ? null : pose.groundLateral(_toScreen(res, rr.xAt(yr0), yr0));
+      var lo = (xl ?? -30) + 0.9, hi = (xr ?? 30) - 0.9;
+      if (lo < hi) {
+        var target = _lateral.clamp(lo, hi).toDouble();
+        if (xl != null && xr != null && xr - xl < 7) target = (xl + xr) / 2;
+        _lateral += (target - _lateral) * 0.2;
+      }
+    }
     final l = res.left, r = res.right;
     if (l == null && r == null) {
       if (DateTime.now().difference(_laneSeen).inMilliseconds > 1500) {
@@ -363,11 +410,15 @@ class _ArScreenState extends State<ArScreen>
     final yv = (r.b - l.b) / (l.a - r.a);
     final vp = _toScreen(res, l.xAt(yv), yv);
     final (px, py) = pose.unroll(vp);
-    final yawTarget = -math.atan(px / pose.focal) * 180 / math.pi - _yaw;
+    // The road we see is at angle δ from the camera axis, so the camera
+    // really points at (road − δ). Correct the compass/gyro bias toward it.
+    final trueCam = h1 - math.atan(px / pose.focal);
+    final yawTarget =
+        _wrap(trueCam - (_psiEst ?? trueCam)) * 180 / math.pi - _yaw;
     final eTrue = math.atan(py / pose.focal);
     final eGrav = pose.elev - _pitchAuto * math.pi / 180;
     final pitchTarget = (eTrue - eGrav) * 180 / math.pi;
-    _yawAuto += ((yawTarget.clamp(-15.0, 15.0)) - _yawAuto) * 0.08;
+    _yawAuto += ((yawTarget.clamp(-40.0, 40.0)) - _yawAuto) * 0.08;
     _pitchAuto += ((pitchTarget.clamp(-12.0, 12.0)) - _pitchAuto) * 0.08;
   }
 
@@ -583,6 +634,7 @@ class _ArScreenState extends State<ArScreen>
     _ticker.dispose();
     _acc?.cancel();
     _gyro?.cancel();
+    _mag?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     final c = _cam;
     _cam = null;
@@ -601,16 +653,21 @@ class _ArScreenState extends State<ArScreen>
     final (cx, cy, _) = info.at(along);
     final (ax, ay, _) = info.at(along + 12);
     final road = math.atan2(ax - cx, ay - cy);
-    // Gyroscope keeps quick turns/lane changes; the road heading slowly
-    // pulls it back so it never drifts.
-    var heading = road;
+    // Where the camera really points (world-locked): compass for the
+    // absolute direction, gyroscope for smooth fast turns. The path then
+    // stays on the street when the phone turns. Without a usable compass
+    // the road direction is the reference.
+    final ref = _compassHeading() ?? road;
+    var heading = ref;
     if (_gyroOk) {
-      final p = _psiEst ?? road;
-      final fused = p + _wrap(road - p) * 0.04;
-      _psiEst = fused;
-      heading = fused;
+      final p = _psiEst ?? ref;
+      final fused = p + _wrap(ref - p) * 0.03;
+      _psiEst = _wrap(fused);
+      heading = _psiEst!;
     } else {
-      _psiEst = road;
+      final p = _psiEst ?? ref;
+      _psiEst = _wrap(p + _wrap(ref - p) * 0.15);
+      heading = _psiEst!;
     }
     final psi = heading + (_yaw + _yawAuto) * math.pi / 180;
     final elev = math.asin((-_gz / g).clamp(-1.0, 1.0)) +
@@ -631,9 +688,14 @@ class _ArScreenState extends State<ArScreen>
     // Lane lines the camera found, in screen coordinates.
     final seen = <(Offset, Offset)>[];
     final lanes = _lanes;
-    final fresh = DateTime.now().difference(_laneSeen).inMilliseconds < 900;
+    final fresh = DateTime.now().difference(_laneSeen).inMilliseconds < 900 ||
+        DateTime.now().difference(_roadSeenAt).inMilliseconds < 900;
     if (lanes != null && cam != null && pose != null && fresh) {
-      for (final ln in [lanes.left, lanes.right]) {
+      final roadFresh =
+          DateTime.now().difference(_roadSeenAt).inMilliseconds < 900;
+      for (final ln in [lanes.left, lanes.right,
+          if (roadFresh && lanes.left == null) lanes.roadLeft,
+          if (roadFresh && lanes.right == null) lanes.roadRight]) {
         if (ln == null) continue;
         final yTop = lanes.roiTop + (lanes.height - lanes.roiTop) * 0.25;
         final yBot = lanes.height * 0.97;
@@ -750,7 +812,7 @@ class _ArScreenState extends State<ArScreen>
                           const Icon(Icons.remove_red_eye,
                               color: Color(0xFF2ECC71), size: 16),
                           const SizedBox(width: 6),
-                          Text(tr('يرى المسار', 'Lane seen'),
+                          Text(tr('يرى الشارع', 'Street seen'),
                               style: const TextStyle(
                                   color: Colors.white, fontSize: 13)),
                         ]),
