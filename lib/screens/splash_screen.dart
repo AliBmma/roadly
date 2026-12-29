@@ -21,9 +21,9 @@ class SplashScreen extends StatefulWidget {
 
 class _SplashScreenState extends State<SplashScreen>
     with SingleTickerProviderStateMixin {
-  static const _end = 6.2; // seconds
+  static const _end = 8.4; // seconds
   late final AnimationController _c = AnimationController(
-      vsync: this, duration: const Duration(milliseconds: 6200))
+      vsync: this, duration: const Duration(milliseconds: 8400))
     ..forward();
   Timer? _timer;
   bool _left = false;
@@ -32,7 +32,7 @@ class _SplashScreenState extends State<SplashScreen>
   @override
   void initState() {
     super.initState();
-    _timer = Timer(const Duration(milliseconds: 6800), _go);
+    _timer = Timer(const Duration(milliseconds: 9000), _go);
   }
 
   void _go() {
@@ -89,7 +89,7 @@ class _SplashScreenState extends State<SplashScreen>
                     right: 0,
                     top: below + 34,
                     child: Opacity(
-                      opacity: _fade(t, 5.2),
+                      opacity: _fade(t, 6.9),
                       child: const Text('WADDINI',
                           textAlign: TextAlign.center,
                           style: TextStyle(
@@ -104,7 +104,7 @@ class _SplashScreenState extends State<SplashScreen>
                     right: 0,
                     top: below + 64,
                     child: Opacity(
-                      opacity: _fade(t, 5.45),
+                      opacity: _fade(t, 7.2),
                       child: Text(
                         tr('دليلك في شوارع بغداد', "Your guide to Baghdad's streets"),
                         textAlign: TextAlign.center,
@@ -121,7 +121,7 @@ class _SplashScreenState extends State<SplashScreen>
                     bottom: 30,
                     child: SafeArea(
                       child: Opacity(
-                        opacity: _fade(t, 5.45),
+                        opacity: _fade(t, 7.2),
                         child: const Text('Ai Cell',
                             textAlign: TextAlign.center,
                             style: TextStyle(
@@ -196,8 +196,8 @@ class _IntroPainter extends CustomPainter {
   final double t;
   _IntroPainter(this.sc, this.t);
 
-  static const headA = 0.4, headB = 2.6, tailB = 3.9, riseA = 3.0, riseB = 5.3;
-  static const restA = 4.6;
+  static const headA = 0.5, headB = 3.6, tailB = 5.3, riseA = 4.2, riseB = 7.0;
+  static const restA = 6.1;
   static const center = Offset(200, -178);
   static const finalH = 400.0;
 

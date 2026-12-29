@@ -37,7 +37,7 @@
     const a = P[i], b = P[Math.min(N, i + 1)];
     return [lerp(a[0], b[0], t), lerp(a[1], b[1], t), Math.atan2(b[0] - a[0], b[1] - a[1])];
   }
-  const T = { headA: 0.4, headB: 2.6, tailB: 3.9, riseA: 3.0, riseB: 5.3, restA: 4.6, end: 6.2 };
+  const T = { headA: 0.5, headB: 3.6, tailB: 5.3, riseA: 4.2, riseB: 7.0, restA: 6.1, end: 8.4 };
   function built(t) {
     if (t < T.headB) return HEAD * L * ease(clamp((t - T.headA) / (T.headB - T.headA)));
     return L * (HEAD + (1 - HEAD) * easeOut(clamp((t - T.headB) / (T.tailB - T.headB))));
