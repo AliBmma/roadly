@@ -150,3 +150,6 @@ body.navigating .mapboxgl-ctrl-bottom-left, body.navigating .mapboxgl-ctrl-botto
 #arCalPanel p { margin: 0 0 8px; font-weight: 700; text-align: center; }
 #arCalPanel label { display: flex; align-items: center; gap: 10px; margin: 6px 0; }
 #arCalPanel label span { width: 100px; } #arCalPanel input { flex: 1; }
+
+#arSeen { position: absolute; inset-inline-end: 14px; bottom: 214px; background: var(--panel); color: #fff; padding: 6px 10px; border-radius: 12px; font-size: 13px; }
+#arSeen::first-letter { color: #2ECC71; }

@@ -723,6 +723,7 @@
     }
     $('cYaw').value = cal.yaw; $('cFov').value = cal.fov; $('cH').value = cal.h;
     $('ar').hidden = false;
+    vis.lat = 0;
     arOn = true;
     requestAnimationFrame(arFrame);
   }
@@ -751,6 +752,117 @@
     $(id).oninput = () => { cal[k] = +$(id).value; localStorage.setItem('ar.' + k, cal[k]); };
   }
 
+  // ---- Road recognition (camera) ----------------------------------------
+  // Learns the colour of the road just in front of the car, finds where the
+  // road surface ends on each side (kerb, pavement, sand, parked cars),
+  // ignoring thin lane marks. The path is kept inside those edges, and the
+  // edges' direction corrects the compass.
+  const vis = { lat: 0, yaw: 0, edges: [], seen: 0, last: 0 };
+  const pc = document.createElement('canvas');
+  const pctx = pc.getContext('2d', { willReadFrequently: true });
+  function fitLine(ys, xs) {
+    const once = (idx) => {
+      let sy = 0, sx = 0, syy = 0, sxy = 0;
+      for (const i of idx) { sy += ys[i]; sx += xs[i]; syy += ys[i] * ys[i]; sxy += ys[i] * xs[i]; }
+      const m = idx.length, den = m * syy - sy * sy;
+      if (Math.abs(den) < 1e-6) return null;
+      const a = (m * sxy - sy * sx) / den;
+      return { a, b: (sx - a * sy) / m };
+    };
+    if (ys.length < 8) return null;
+    let idx = ys.map((_, i) => i);
+    let ln = once(idx);
+    if (!ln) return null;
+    idx = idx.filter((i) => Math.abs(ln.a * ys[i] + ln.b - xs[i]) < 5);
+    if (idx.length < 8) return null;
+    ln = once(idx);
+    return ln && Math.abs(ln.a) < 4 ? ln : null;
+  }
+  function detectRoad(W, H, P) {
+    const v = $('arVideo');
+    const now = performance.now();
+    if (now - vis.last < 140 || !v.videoWidth) return;
+    vis.last = now;
+    const PW = 96, PH = Math.round((96 * H) / W);
+    if (pc.width !== PW || pc.height !== PH) { pc.width = PW; pc.height = PH; }
+    // Same crop as the on-screen video (object-fit: cover).
+    const c = Math.max(W / v.videoWidth, H / v.videoHeight);
+    const ox = (W - v.videoWidth * c) / 2, oy = (H - v.videoHeight * c) / 2;
+    try { pctx.drawImage(v, -ox / c, -oy / c, W / c, H / c, 0, 0, PW, PH); } catch (_) { return; }
+    const px = pctx.getImageData(0, 0, PW, PH).data;
+    const gray = new Uint8Array(PW * PH);
+    for (let i = 0, j = 0; i < gray.length; i++, j += 4) gray[i] = (px[j] * 77 + px[j + 1] * 150 + px[j + 2] * 29) >> 8;
+    const toS = (x, y) => [(x * W) / PW, (y * H) / PH];
+    // Horizon row → search only below it.
+    const hz = H / 2 + P.focal * Math.tan(P.elev);
+    const y0 = Math.max(Math.round(PH * 0.3), Math.min(Math.round(PH * 0.8), Math.round((hz / H) * PH) + 3));
+    const yBot = Math.round(PH * 0.96);
+    let sum = 0, sum2 = 0, cnt = 0;
+    for (let y = yBot - 5; y <= yBot; y++) for (let x = Math.round(PW * 0.35); x < Math.round(PW * 0.65); x++) {
+      const val = gray[y * PW + x]; sum += val; sum2 += val * val; cnt++;
+    }
+    const mu = sum / cnt, sd = Math.sqrt(Math.max(0, sum2 / cnt - mu * mu));
+    const thr = Math.max(20, 2.5 * sd);
+    const road = (x, y) => Math.abs(gray[y * PW + x] - mu) < thr;
+    const scan = (y, x0, dir) => {
+      let x = x0;
+      while (x > 1 && x < PW - 2) {
+        x += dir;
+        if (road(x, y)) continue;
+        let back = -1;
+        for (let k = 1; k <= 5; k++) {
+          const xx = x + dir * k;
+          if (xx <= 1 || xx >= PW - 3) break;
+          if (road(xx, y) && road(xx + dir, y) && road(xx + 2 * dir, y)) { back = xx; break; }
+        }
+        if (back < 0) return x;
+        x = back;
+      }
+      return null;
+    };
+    const ly = [], lx = [], ry = [], rx = [];
+    let cx = PW >> 1;
+    for (let y = yBot; y > y0; y -= 2) {
+      if (!road(cx, y)) break;
+      const l = scan(y, cx, -1), r = scan(y, cx, 1);
+      if (l != null) { ly.push(y); lx.push(l); }
+      if (r != null) { ry.push(y); rx.push(r); }
+      if (l != null && r != null) cx = (l + r) >> 1;
+    }
+    const L = fitLine(ly, lx), R = fitLine(ry, rx);
+    if (!L && !R) return;
+    vis.seen = now;
+    vis.edges = [];
+    const near = PH * 0.88, far = y0 + (yBot - y0) * 0.35;
+    const lat = [], angs = [];
+    for (const [ln, side] of [[L, -1], [R, 1]]) {
+      if (!ln) continue;
+      const a = toS(ln.a * near + ln.b, near), b = toS(ln.a * far + ln.b, far);
+      vis.edges.push([a, b]);
+      const ga = P.ground(...a), gb = P.ground(...b);
+      if (!ga) continue;
+      lat.push([side, ga[0]]);
+      if (gb && gb[1] - ga[1] > 3) angs.push(Math.atan2(gb[0] - ga[0], gb[1] - ga[1]));
+    }
+    // Sideways: keep the path between the edges (centre on narrow streets).
+    const xl = lat.find((q) => q[0] < 0)?.[1], xr = lat.find((q) => q[0] > 0)?.[1];
+    const lo = (xl ?? -30) + 0.9, hi = (xr ?? 30) - 0.9;
+    if (lo < hi) {
+      let target = Math.max(lo, Math.min(hi, vis.lat));
+      if (xl != null && xr != null && xr - xl < 7) target = (xl + xr) / 2;
+      vis.lat += (target - vis.lat) * 0.25;
+    }
+    // Direction: the road runs at angle a from the camera axis, so the camera
+    // really points at (road heading − a). Pull the compass toward that.
+    if (angs.length && (fix?.speed || 0) >= 0) {
+      const a = angs.reduce((x, y) => x + y, 0) / angs.length;
+      const trueCam = P.roadHd - a;
+      let err = deg(trueCam - P.psiRaw);
+      err = ((err + 540) % 360) - 180;
+      if (Math.abs(err) < 60) vis.yaw += (err - vis.yaw) * 0.12;
+    }
+  }
+
   function arFrame() {
     if (!arOn) return;
     requestAnimationFrame(arFrame);
@@ -769,7 +881,9 @@
     const local = (p) => [(p[0] - o[0]) * kx, (p[1] - o[1]) * ky];
     const a2 = local(pointAlong(n, along + 12));
     // Camera direction: compass when available (world-locked), otherwise the road.
-    const psi = (camHeading != null ? rad(camHeading) : Math.atan2(a2[0], a2[1])) + rad(cal.yaw);
+    const roadHd = Math.atan2(a2[0], a2[1]);
+    const psiRaw = (camHeading != null ? rad(camHeading) : roadHd) + rad(cal.yaw);
+    const psi = psiRaw + rad(vis.yaw);
     // Portrait phone in a stand: beta 90 = upright; less = looking down.
     const elev = rad((tilt.ok ? tilt.beta : 90) - 90);
     const roll = rad(tilt.ok ? -tilt.gamma : 0);
@@ -786,11 +900,32 @@
       return [W / 2 + px * cr - py * sr, H / 2 + px * sr + py * cr];
     };
     const headAt = (a) => { const p = local(pointAlong(n, a)), q = local(pointAlong(n, a + 2)); return [p, Math.atan2(q[0] - p[0], q[1] - p[1])]; };
+    // Screen point → road point (sideways m, forward m) from the camera.
+    const ground = (sx, sy) => {
+      const dx = sx - W / 2, dy = sy - H / 2;
+      const px = dx * cr + dy * sr, py = -dx * sr + dy * cr;
+      const xc = px / focal, yc = -py / focal;
+      const dirZ = yc * u[2] + f[2];
+      if (dirZ > -0.01) return null;
+      const t = cal.h / -dirZ;
+      return [t * xc, t * (ce - yc * se)];
+    };
+    detectRoad(W, H, { ground, elev, focal, psiRaw, roadHd: (() => { const [, h1] = headAt(along + 10); return h1; })() });
+    // Keep the path on the street the camera sees (fades back to the route
+    // before the turn so the turn sign stays at the real junction).
+    const shift = (a) => { const d = a - along; return d < 80 ? vis.lat : vis.lat * Math.max(0, 1 - (d - 80) / 70); };
+    // Detected road edges
+    if (vis.edges.length && performance.now() - vis.seen < 900) {
+      g.strokeStyle = 'rgba(46,204,113,.9)'; g.lineWidth = 4; g.lineCap = 'round';
+      for (const [a, b] of vis.edges) { g.beginPath(); g.moveTo(...a); g.lineTo(...b); g.stroke(); }
+    }
+    $('arSeen').hidden = !(performance.now() - vis.seen < 900);
     const L = [], R = [];
     const end = Math.min(n.total, along + 220);
     for (let a = along + 2; a < end; a += 2) {
-      const [p, hd] = headAt(a);
+      const [p0, hd] = headAt(a);
       const nx = Math.cos(hd), ny = -Math.sin(hd);
+      const p = [p0[0] + nx * shift(a), p0[1] + ny * shift(a)];
       const l = proj(p[0] - nx * 0.8, p[1] - ny * 0.8, 0), rr = proj(p[0] + nx * 0.8, p[1] + ny * 0.8, 0);
       if (!l || !rr) { if (L.length) break; continue; }
       L.push(l); R.push(rr);
@@ -809,8 +944,9 @@
       // chevrons every 8 m
       g.fillStyle = 'rgba(255,255,255,.92)';
       for (let a = along + 8 - (along % 8); a < end - 2; a += 8) {
-        const [p, hd] = headAt(a);
+        const [p0, hd] = headAt(a);
         const fx = Math.sin(hd), fy = Math.cos(hd), nx = Math.cos(hd), ny = -Math.sin(hd);
+        const p = [p0[0] + nx * shift(a), p0[1] + ny * shift(a)];
         const pts = [proj(p[0] - nx * 0.6 - fx * 0.6, p[1] - ny * 0.6 - fy * 0.6, 0.01), proj(p[0] + fx, p[1] + fy, 0.01),
           proj(p[0] + nx * 0.6 - fx * 0.6, p[1] + ny * 0.6 - fy * 0.6, 0.01), proj(p[0], p[1], 0.01)];
         if (pts.some((x) => !x)) continue;
