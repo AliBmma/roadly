@@ -10,8 +10,15 @@
   const cv = document.getElementById('introCanvas');
   if (!cv) return;
   const ctx = cv.getContext('2d');
-  const sp = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  // Safari only measures paths that are in the page, so attach a hidden SVG.
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const holder = document.createElementNS(svgNS, 'svg');
+  holder.setAttribute('width', '0'); holder.setAttribute('height', '0');
+  holder.style.position = 'absolute'; holder.style.visibility = 'hidden';
+  const sp = document.createElementNS(svgNS, 'path');
   sp.setAttribute('d', ROAD);
+  holder.appendChild(sp);
+  document.body.appendChild(holder);
   const L = sp.getTotalLength();
   const N = 240;
   // world: E = design x, N = -design y, Z = up (the letter lies on the ground)
