@@ -177,7 +177,15 @@
   const loop = (now) => {
     if (done) return;
     const t = (now - t0) / 1000;
-    try { draw(Math.min(t, T.end)); } catch (e) { console.error(e); finish(); return; }
+    try { draw(Math.min(t, T.end)); } catch (e) {
+      // show what went wrong (for fixing), then continue to the map
+      const m = document.createElement('div');
+      m.style.cssText = 'position:absolute;left:12px;right:12px;bottom:70px;color:#ff8a8a;font:12px monospace;text-align:left;white-space:pre-wrap';
+      m.textContent = 'intro v4 error: ' + (e && (e.message + '\n' + (e.stack || '')).slice(0, 400));
+      document.getElementById('splash')?.appendChild(m);
+      done = true; setTimeout(() => document.getElementById('splash')?.classList.add('gone'), 6000);
+      return;
+    }
     if (t < T.end + 0.3) requestAnimationFrame(loop); else finish();
   };
   if (!window.__introNoAuto) requestAnimationFrame(loop);
