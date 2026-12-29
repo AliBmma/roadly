@@ -790,74 +790,98 @@
     const ox = (W - v.videoWidth * c) / 2, oy = (H - v.videoHeight * c) / 2;
     try { pctx.drawImage(v, -ox / c, -oy / c, W / c, H / c, 0, 0, PW, PH); } catch (_) { return; }
     const px = pctx.getImageData(0, 0, PW, PH).data;
-    const gray = new Uint8Array(PW * PH);
-    for (let i = 0, j = 0; i < gray.length; i++, j += 4) gray[i] = (px[j] * 77 + px[j + 1] * 150 + px[j + 2] * 29) >> 8;
+    const g = new Float32Array(PW * PH);
+    for (let i = 0, j = 0; i < g.length; i++, j += 4) g[i] = (px[j] * 77 + px[j + 1] * 150 + px[j + 2] * 29) / 256;
+    const at = (x, y) => g[y * PW + x];
     const toS = (x, y) => [(x * W) / PW, (y * H) / PH];
-    // Horizon row → search only below it.
     const hz = H / 2 + P.focal * Math.tan(P.elev);
     const y0 = Math.max(Math.round(PH * 0.3), Math.min(Math.round(PH * 0.8), Math.round((hz / H) * PH) + 3));
     const yBot = Math.round(PH * 0.96);
-    let sum = 0, sum2 = 0, cnt = 0;
-    for (let y = yBot - 5; y <= yBot; y++) for (let x = Math.round(PW * 0.35); x < Math.round(PW * 0.65); x++) {
-      const val = gray[y * PW + x]; sum += val; sum2 += val * val; cnt++;
+    // 1) Strong mostly-vertical edges below the horizon (kerbs, road edges).
+    const mags = [], pts = [];
+    for (let y = Math.max(1, y0); y < yBot; y++) for (let x = 1; x < PW - 1; x++) {
+      const gx = (at(x + 1, y - 1) + 2 * at(x + 1, y) + at(x + 1, y + 1)) - (at(x - 1, y - 1) + 2 * at(x - 1, y) + at(x - 1, y + 1));
+      const gy = (at(x - 1, y + 1) + 2 * at(x, y + 1) + at(x + 1, y + 1)) - (at(x - 1, y - 1) + 2 * at(x, y - 1) + at(x + 1, y - 1));
+      const m = Math.hypot(gx, gy);
+      mags.push(m);
+      if (Math.abs(gx) > 0.4 * Math.abs(gy)) pts.push([x, y, m]);
     }
-    const mu = sum / cnt, sd = Math.sqrt(Math.max(0, sum2 / cnt - mu * mu));
-    const thr = Math.max(20, 2.5 * sd);
-    const road = (x, y) => Math.abs(gray[y * PW + x] - mu) < thr;
-    const scan = (y, x0, dir) => {
-      let x = x0;
-      while (x > 1 && x < PW - 2) {
-        x += dir;
-        if (road(x, y)) continue;
-        let back = -1;
-        for (let k = 1; k <= 5; k++) {
-          const xx = x + dir * k;
-          if (xx <= 1 || xx >= PW - 3) break;
-          if (road(xx, y) && road(xx + dir, y) && road(xx + 2 * dir, y)) { back = xx; break; }
-        }
-        if (back < 0) return x;
-        x = back;
+    if (!mags.length) return;
+    const sorted = mags.slice().sort((a, b) => a - b);
+    const th = Math.max(25, sorted[Math.floor(sorted.length * 0.85)]);
+    // 2) Hough vote on (slope, x at the bottom row).
+    const NS = 81, nb = Math.ceil((3 * PW) / 2);
+    const acc = new Int32Array(NS * nb);
+    for (const [x, y, m] of pts) {
+      if (m < th) continue;
+      for (let s = 0; s < NS; s++) {
+        const a = -3 + s * 0.075;
+        const b = Math.floor((x + a * (yBot - y) + PW) / 2);
+        if (b >= 0 && b < nb) acc[s * nb + b]++;
       }
-      return null;
-    };
-    const ly = [], lx = [], ry = [], rx = [];
-    let cx = PW >> 1;
-    for (let y = yBot; y > y0; y -= 2) {
-      if (!road(cx, y)) break;
-      const l = scan(y, cx, -1), r = scan(y, cx, 1);
-      if (l != null) { ly.push(y); lx.push(l); }
-      if (r != null) { ry.push(y); rx.push(r); }
-      if (l != null && r != null) cx = (l + r) >> 1;
     }
-    const L = fitLine(ly, lx), R = fitLine(ry, rx);
-    if (!L && !R) return;
+    const minV = 0.3 * (yBot - y0);
+    const cands = [];
+    for (let s = 0; s < NS; s++) for (let b = 1; b < nb - 1; b++) {
+      const vv = acc[s * nb + b];
+      if (vv < minV || vv < acc[s * nb + b - 1] || vv < acc[s * nb + b + 1]) continue;
+      if (s > 0 && vv < acc[(s - 1) * nb + b]) continue;
+      if (s < NS - 1 && vv < acc[(s + 1) * nb + b]) continue;
+      const a = -3 + s * 0.075, xb = b * 2 + 1 - PW;
+      cands.push({ v: vv, a, b: xb - a * yBot });
+    }
+    cands.sort((p, q) => q.v - p.v);
+    const lines = [];
+    for (const ln of cands) {
+      const xAt = (y) => ln.a * y + ln.b;
+      if (lines.some((o) => Math.abs(o.a * yBot + o.b - xAt(yBot)) < 6 && Math.abs(o.a * y0 + o.b - xAt(y0)) < 4)) continue;
+      // 3) Which side is road? Asphalt is the darker side of a kerb/edge.
+      let l = 0, r = 0, k = 0;
+      for (let y = y0 + 2; y < yBot; y += 2) {
+        const x = Math.round(xAt(y));
+        if (x < 7 || x >= PW - 7) continue;
+        for (let d = 2; d < 6; d++) { l += at(x - d, y); r += at(x + d, y); }
+        k += 4;
+      }
+      if (k < 16) continue;
+      l /= k; r /= k;
+      if (Math.abs(l - r) < 8) continue;
+      lines.push({ ...ln, roadLeft: l < r });
+      if (lines.length >= 4) break;
+    }
+    if (!lines.length) return;
     vis.seen = now;
     vis.edges = [];
-    const near = PH * 0.88, far = y0 + (yBot - y0) * 0.35;
-    const lat = [], angs = [];
-    for (const [ln, side] of [[L, -1], [R, 1]]) {
-      if (!ln) continue;
-      const a = toS(ln.a * near + ln.b, near), b = toS(ln.a * far + ln.b, far);
-      vis.edges.push([a, b]);
-      const ga = P.ground(...a), gb = P.ground(...b);
-      if (!ga) continue;
-      lat.push([side, ga[0]]);
-      if (gb && gb[1] - ga[1] > 3) angs.push(Math.atan2(gb[0] - ga[0], gb[1] - ga[1]));
+    // 4) Keep the path on the road side of the nearest edge.
+    const rowS = P.ribbon ? P.ribbon[1] : H * 0.78;
+    const rowP = (rowS / H) * PH;
+    const ribLat = P.ribbon ? P.ground(...P.ribbon)?.[0] : null;
+    let best = null;
+    for (const ln of lines) {
+      const sp = toS(ln.a * rowP + ln.b, rowP);
+      const gp = P.ground(...sp);
+      if (!gp || ribLat == null) continue;
+      const dist = Math.abs(gp[0] - ribLat);
+      if (!best || dist < best.dist) best = { ln, edgeLat: gp[0], dist };
     }
-    // Sideways: keep the path between the edges (centre on narrow streets).
-    const xl = lat.find((q) => q[0] < 0)?.[1], xr = lat.find((q) => q[0] > 0)?.[1];
-    const lo = (xl ?? -30) + 0.9, hi = (xr ?? 30) - 0.9;
-    if (lo < hi) {
-      let target = Math.max(lo, Math.min(hi, vis.lat));
-      if (xl != null && xr != null && xr - xl < 7) target = (xl + xr) / 2;
-      vis.lat += (target - vis.lat) * 0.25;
+    for (const ln of lines.slice(0, 2)) {
+      const near = PH * 0.95, far = y0 + (yBot - y0) * 0.3;
+      vis.edges.push([toS(ln.a * near + ln.b, near), toS(ln.a * far + ln.b, far)]);
     }
-    // Direction: the road runs at angle a from the camera axis, so the camera
-    // really points at (road heading − a). Pull the compass toward that.
-    if (angs.length && (fix?.speed || 0) >= 0) {
-      const a = angs.reduce((x, y) => x + y, 0) / angs.length;
-      const trueCam = P.roadHd - a;
-      let err = deg(trueCam - P.psiRaw);
+    if (best) {
+      // Road on the left of this edge → path centre 1.75 m left of it (a lane).
+      const inside = best.ln.roadLeft ? best.edgeLat - 1.75 : best.edgeLat + 1.75;
+      const wrongSide = best.ln.roadLeft ? ribLat > best.edgeLat - 0.9 : ribLat < best.edgeLat + 0.9;
+      if (wrongSide) vis.lat += (inside - ribLat) * 0.3;
+    }
+    // 5) The edge runs along the road: its direction corrects the compass.
+    const main = lines[0];
+    const nearY = PH * 0.9, farY = y0 + (yBot - y0) * 0.35;
+    const ga = P.ground(...toS(main.a * nearY + main.b, nearY));
+    const gb = P.ground(...toS(main.a * farY + main.b, farY));
+    if (ga && gb && gb[1] - ga[1] > 3) {
+      const ang = Math.atan2(gb[0] - ga[0], gb[1] - ga[1]);
+      let err = deg(P.roadHd - ang - P.psiRaw);
       err = ((err + 540) % 360) - 180;
       if (Math.abs(err) < 60) vis.yaw += (err - vis.yaw) * 0.12;
     }
@@ -910,7 +934,12 @@
       const t = cal.h / -dirZ;
       return [t * xc, t * (ce - yc * se)];
     };
-    detectRoad(W, H, { ground, elev, focal, psiRaw, roadHd: (() => { const [, h1] = headAt(along + 10); return h1; })() });
+    const ribbon = (() => {
+      const [p0, hd] = headAt(along + 9);
+      const nx = Math.cos(hd), ny = -Math.sin(hd);
+      return proj(p0[0] + nx * vis.lat, p0[1] + ny * vis.lat, 0);
+    })();
+    detectRoad(W, H, { ground, elev, focal, psiRaw, ribbon, roadHd: (() => { const [, h1] = headAt(along + 10); return h1; })() });
     // Keep the path on the street the camera sees (fades back to the route
     // before the turn so the turn sign stays at the real junction).
     const shift = (a) => { const d = a - along; return d < 80 ? vis.lat : vis.lat * Math.max(0, 1 - (d - 80) / 70); };
