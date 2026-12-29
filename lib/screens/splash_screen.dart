@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
 import '../l10n.dart';
+import 'intro_paths.dart';
 
 /// Launch intro for ودّيني (Waddini): a road draws itself and curls into
 /// the letter و (a car drives along it), then دّيني appears beside it to
@@ -70,13 +71,14 @@ class _SplashScreenState extends State<SplashScreen>
             // Road: the head circle first, then stem + tail.
             final headP = _phase(200, 1000, const Cubic(.4, 0, .4, 1));
             final tailP = _phase(1200, 750, const Cubic(.4, 0, .2, 1));
-            final road = 0.51 * headP + 0.49 * tailP;
+            const hf = IntroPaths.headFraction;
+            final road = hf * headP + (1 - hf) * tailP;
             // Camera: close and tilted over the road, then pulls back.
             final hold = _phase(0, 1130, Curves.linear);
             final pull = _phase(1130, 1570, const Cubic(.6, 0, .25, 1));
             final rot = (56 - 10 * hold) * (1 - pull);
             final zoom = 1 + ((3.3 - 0.6 * hold) - 1) * (1 - pull);
-            final shift = -0.215 * (1 - pull);
+            final shift = (200 - IntroPaths.headCenter.dx) / 400 * (1 - pull);
             final rest = _phase(2200, 700);
             final latin = _phase(2700, 600);
             final tag = _phase(2900, 600);
@@ -150,18 +152,6 @@ class _IntroPainter extends CustomPainter {
       this.zoom = 1,
       this.shift = 0});
 
-  /// The road shaped like و, in a 400×300 design box (same as the website).
-  static Path _waw() {
-    // Only the letter itself: starts at the head like handwriting.
-    // Closed head (a full loop from its lower-right), then stem and tail.
-    final head = Rect.fromCircle(center: const Offset(300, 145), radius: 24);
-    return Path()
-      ..moveTo(317, 162)
-      ..arcTo(head, math.pi / 4, -2 * math.pi + 0.001, false)
-      ..cubicTo(333, 178, 331, 196, 325, 210)
-      ..cubicTo(318, 238, 286, 252, 244, 254);
-  }
-
   @override
   void paint(Canvas canvas, Size size) {
     // Fit the 400×300 design box like the website (86% width, max 460).
@@ -172,7 +162,8 @@ class _IntroPainter extends CustomPainter {
     canvas.save();
     // 3D camera around the head of و (like the website's CSS perspective).
     if (rot != 0 || zoom != 1 || shift != 0) {
-      final hx = ox + 286 * s, hy = oy + 145 * s;
+      final hx = ox + IntroPaths.headCenter.dx * s,
+          hy = oy + IntroPaths.headCenter.dy * s;
       final m = Matrix4.identity()
         ..translate(hx + shift * w, hy)
         ..setEntry(3, 2, 1 / 620)
@@ -186,8 +177,8 @@ class _IntroPainter extends CustomPainter {
 
     // ---- road (drawn up to [road] of its length)
     canvas.save();
-    canvas.translate(-14, 0);
-    final metric = _waw().computeMetrics().first;
+    const rw = IntroPaths.roadWidth;
+    final metric = IntroPaths.road().computeMetrics().first;
     final len = metric.length * road;
     if (len > 0) {
       final part = metric.extractPath(0, len);
@@ -197,7 +188,7 @@ class _IntroPainter extends CustomPainter {
           Paint()
             ..style = PaintingStyle.stroke
             ..strokeCap = StrokeCap.round
-            ..strokeWidth = 22
+            ..strokeWidth = rw + 4
             ..color = Colors.black.withValues(alpha: .45)
             ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4));
       for (final (dy, col) in [(8.0, const Color(0xFF1B2131)), (4.0, const Color(0xFF262E42))]) {
@@ -206,7 +197,8 @@ class _IntroPainter extends CustomPainter {
             Paint()
               ..style = PaintingStyle.stroke
               ..strokeCap = StrokeCap.round
-              ..strokeWidth = 22
+              ..strokeWidth = rw + 4
+              ..strokeJoin = StrokeJoin.round
               ..color = col);
       }
       canvas.drawPath(
@@ -214,31 +206,33 @@ class _IntroPainter extends CustomPainter {
           Paint()
             ..style = PaintingStyle.stroke
             ..strokeCap = StrokeCap.round
-            ..strokeWidth = 30
-            ..color = const Color(0xFF2F80ED).withValues(alpha: .55)
+            ..strokeWidth = rw + 12
+            ..color = const Color(0xFF2F80ED).withValues(alpha: .5)
             ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4));
       canvas.drawPath(
           part,
           Paint()
             ..style = PaintingStyle.stroke
             ..strokeCap = StrokeCap.round
-            ..strokeWidth = 22
+            ..strokeWidth = rw + 4
+            ..strokeJoin = StrokeJoin.round
             ..color = const Color(0xFFE9EDF5));
       canvas.drawPath(
           part,
           Paint()
             ..style = PaintingStyle.stroke
             ..strokeCap = StrokeCap.round
-            ..strokeWidth = 18
+            ..strokeWidth = rw
+            ..strokeJoin = StrokeJoin.round
             ..shader = ui.Gradient.linear(const Offset(0, 300),
                 const Offset(0, 100), [const Color(0xFF3A4358), const Color(0xFF5A6684)]));
       // yellow centre dashes
       final dash = Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.2
+        ..strokeWidth = rw * 0.12
         ..color = const Color(0xFFFFC72C);
-      for (var d = 0.0; d < len; d += 13) {
-        canvas.drawPath(metric.extractPath(d, math.min(d + 7, len)), dash);
+      for (var d = 0.0; d < len; d += 11) {
+        canvas.drawPath(metric.extractPath(d, math.min(d + 6, len)), dash);
       }
       // the car driving at the front of the road
       if (road < 0.98) {
@@ -266,20 +260,13 @@ class _IntroPainter extends CustomPainter {
       }
     }
 
-    // ---- rest of the word: دّيني, its right edge next to the و
+    // ---- rest of the word: دّيني (same font's outlines, exact spacing)
     if (rest > 0) {
-      final tp = TextPainter(
-        text: TextSpan(
-          text: 'دّيني',
-          style: TextStyle(
-              fontSize: 104,
-              fontWeight: FontWeight.w800,
-              color: Colors.white.withValues(alpha: rest)),
-        ),
-        textDirection: TextDirection.rtl,
-      )..layout();
-      final base = tp.computeDistanceToActualBaseline(TextBaseline.alphabetic);
-      tp.paint(canvas, Offset(256 - tp.width + 18 * (1 - rest), 200 - base));
+      canvas.save();
+      canvas.translate(18 * (1 - rest), 0);
+      canvas.drawPath(IntroPaths.rest(),
+          Paint()..color = Colors.white.withValues(alpha: rest));
+      canvas.restore();
     }
     canvas.restore();
 
@@ -296,7 +283,7 @@ class _IntroPainter extends CustomPainter {
         ),
         textDirection: TextDirection.ltr,
       )..layout();
-      tp.paint(canvas, Offset(200 - tp.width / 2 + 4.5, 276 + 6 * (1 - latin)));
+      tp.paint(canvas, Offset(200 - tp.width / 2 + 4.5, 278 + 6 * (1 - latin)));
     }
     canvas.restore();
   }

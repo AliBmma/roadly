@@ -18,13 +18,12 @@ button { font: inherit; cursor: pointer; border: 0; }
 #splash { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: center;
   background: radial-gradient(120% 80% at 50% 35%, #12305A 0%, #0B1A33 45%, #070E1D 100%); transition: opacity .6s ease; }
 #splash.gone { opacity: 0; pointer-events: none; }
-#splash .intro { width: min(86vw, 460px); height: auto; overflow: visible; transform-origin: 71.5% 48%;
+#splash .intro { width: min(86vw, 460px); height: auto; overflow: visible; transform-origin: 87.2% 58.8%;
   animation: wCam 2.7s cubic-bezier(.6,0,.25,1) forwards; will-change: transform; }
 #splash .draw { stroke-dasharray: 1000; stroke-dashoffset: 1000; animation: wDraw 1.75s linear .2s forwards; }
-#splash .car { offset-path: path('M 317 162 A 24 24 0 0 0 300 121 A 24 24 0 1 0 317 162 C 333 178, 331 196, 325 210 C 318 238, 286 252, 244 254');
+#splash .car { offset-path: path('M 364.78 196.88 C 364.79 195.97, 364.83 193.26, 364.85 191.45 C 364.86 189.63, 364.85 187.82, 364.85 186.01 C 364.85 184.20, 364.85 182.39, 364.85 180.58 C 364.85 178.76, 364.85 176.95, 364.85 175.14 C 364.85 173.33, 364.85 171.52, 364.85 169.71 C 364.85 167.90, 364.85 166.08, 364.85 164.27 C 364.84 162.46, 365.19 160.52, 364.84 158.84 C 364.50 157.16, 364.02 155.00, 362.78 154.20 C 361.54 153.40, 359.20 153.99, 357.40 154.02 C 355.60 154.05, 353.78 154.23, 351.98 154.38 C 350.17 154.53, 348.36 154.67, 346.57 154.93 C 344.78 155.19, 342.95 155.40, 341.24 155.93 C 339.52 156.46, 337.80 157.18, 336.28 158.11 C 334.75 159.05, 333.27 160.22, 332.10 161.55 C 330.92 162.89, 329.96 164.51, 329.23 166.14 C 328.50 167.78, 328.13 169.60, 327.73 171.36 C 327.32 173.12, 326.84 174.92, 326.79 176.71 C 326.74 178.50, 327.09 180.32, 327.42 182.09 C 327.75 183.86, 328.07 185.71, 328.78 187.34 C 329.49 188.98, 330.46 190.64, 331.68 191.90 C 332.91 193.17, 334.52 194.20, 336.14 194.94 C 337.75 195.67, 339.59 196.01, 341.37 196.33 C 343.14 196.65, 344.97 196.72, 346.78 196.84 C 348.58 196.96, 350.39 197.00, 352.20 197.05 C 354.01 197.10, 355.83 197.11, 357.64 197.12 C 359.45 197.13, 361.92 196.42, 363.07 197.12 C 364.22 197.82, 364.41 199.70, 364.55 201.30 C 364.70 202.89, 364.21 204.91, 363.95 206.70 C 363.68 208.49, 363.42 210.30, 362.96 212.04 C 362.50 213.78, 362.05 215.61, 361.18 217.15 C 360.31 218.69, 359.07 220.15, 357.71 221.30 C 356.36 222.45, 354.72 223.39, 353.06 224.05 C 351.41 224.72, 349.56 224.99, 347.78 225.28 C 346.00 225.58, 344.18 225.76, 342.38 225.82 C 340.57 225.87, 338.75 225.75, 336.95 225.60 C 335.15 225.44, 333.35 225.15, 331.57 224.89 C 329.78 224.64, 327.99 223.91, 326.24 224.05 C 324.50 224.20, 322.81 225.20, 321.08 225.76 C 319.36 226.31, 316.76 227.10, 315.89 227.36');
   offset-rotate: auto 90deg; offset-distance: 0%; opacity: 0; animation: wCar 1.75s linear .2s forwards; }
-#splash .rest { font: 800 104px "Noto Kufi Arabic", "Segoe UI", Tahoma, system-ui, sans-serif; fill: #fff; opacity: 0;
-  animation: wRest .7s ease-out 2.2s forwards; }
+#splash .rest { fill: #fff; opacity: 0; animation: wRest .7s ease-out 2.2s forwards; }
 #splash .latin { font: 600 17px system-ui, -apple-system, "Segoe UI", sans-serif; letter-spacing: 9px; fill: #8FB8FF; opacity: 0;
   animation: wFade .6s ease-out 2.7s forwards; }
 #splash .tag { margin: 4px 0 0; color: #C9D4E8; font: 600 17px system-ui, sans-serif; opacity: 0; animation: wFade .6s ease-out 2.9s forwards; }
@@ -32,13 +31,13 @@ button { font: inherit; cursor: pointer; border: 0; }
   opacity: 0; animation: wFade .6s ease-out 2.9s forwards; }
 /* head circle first (≈51% of the letter), then stem + tail */
 @keyframes wDraw { 0% { stroke-dashoffset: 1000; animation-timing-function: cubic-bezier(.4,0,.4,1); }
-  55% { stroke-dashoffset: 490; animation-timing-function: cubic-bezier(.4,0,.2,1); } 100% { stroke-dashoffset: 0; } }
+  55% { stroke-dashoffset: 302; animation-timing-function: cubic-bezier(.4,0,.2,1); } 100% { stroke-dashoffset: 0; } }
 /* camera: close and tilted over the road, then pulls back to the full word */
-@keyframes wCam { 0% { transform: perspective(620px) translateX(-21.5%) rotateX(56deg) scale(3.3); }
-  42% { transform: perspective(620px) translateX(-21.5%) rotateX(46deg) scale(2.7); }
+@keyframes wCam { 0% { transform: perspective(620px) translateX(-37.2%) rotateX(56deg) scale(3.3); }
+  42% { transform: perspective(620px) translateX(-37.2%) rotateX(46deg) scale(2.7); }
   100% { transform: perspective(620px) translateX(0) rotateX(0deg) scale(1); } }
 @keyframes wCar { 0% { opacity: 1; offset-distance: 0%; animation-timing-function: cubic-bezier(.4,0,.4,1); }
-  55% { offset-distance: 51%; animation-timing-function: cubic-bezier(.4,0,.2,1); } 92% { opacity: 1; } 100% { offset-distance: 100%; opacity: 0; } }
+  55% { offset-distance: 69.8%; animation-timing-function: cubic-bezier(.4,0,.2,1); } 92% { opacity: 1; } 100% { offset-distance: 100%; opacity: 0; } }
 @keyframes wRest { from { opacity: 0; transform: translateX(18px); } to { opacity: 1; transform: none; } }
 @keyframes wFade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { #splash * { animation-duration: .01s !important; animation-delay: 0s !important; } }
