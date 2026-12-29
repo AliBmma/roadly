@@ -29,7 +29,7 @@ class AppSettings {
   static Vehicle vehicle = Vehicle.arrow;
   static double carSize = 1.0; // 3D car size multiplier (0.5x - 2.5x)
   static bool poiLabels = true;
-  static bool traffic = true; // live traffic colours on all roads
+  static bool traffic = false; // live traffic colours; always off when the app opens
   static double driveTilt = 60; // degrees, 30-70
   static bool autoZoom = true; // zoom out at higher speeds
   static String tripLook = 'night'; // map lighting during trips: night/dusk/day
@@ -62,7 +62,7 @@ class AppSettings {
       tripFlat = p.getBool('${_p}tripflat') ?? false;
       vehicle = (p.getString('${_p}vehicle') ?? 'arrow') == 'car' ? Vehicle.car : Vehicle.arrow;
       poiLabels = p.getBool('${_p}poi') ?? true;
-      traffic = p.getBool('${_p}traffic') ?? true;
+      traffic = false; // start every session with traffic hidden
       driveTilt = p.getDouble('${_p}tilt') ?? 60;
       autoZoom = p.getBool('${_p}autozoom') ?? true;
       voice = p.getBool('${_p}voice') ?? true;

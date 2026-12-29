@@ -86,7 +86,7 @@
     attributionControl: true,
   });
 
-  let traffic = localStorage.getItem('w.traffic') !== '0';
+  let traffic = false; // always off when the page opens; the 🚦 button turns it on
   const EMPTY = { type: 'FeatureCollection', features: [] };
   map.on('style.load', () => {
     map.addSource('traffic', { type: 'vector', url: 'mapbox://mapbox.mapbox-traffic-v1' });
