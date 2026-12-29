@@ -37,7 +37,7 @@
     const a = P[i], b = P[Math.min(N, i + 1)];
     return [lerp(a[0], b[0], t), lerp(a[1], b[1], t), Math.atan2(b[0] - a[0], b[1] - a[1])];
   }
-  const T = { headA: 0.25, headB: 1.35, tailB: 2.05, riseA: 1.5, riseB: 2.9, restA: 2.45, end: 3.6 };
+  const T = { headA: 0.4, headB: 2.6, tailB: 3.9, riseA: 3.0, riseB: 5.3, restA: 4.6, end: 6.2 };
   function built(t) {
     if (t < T.headB) return HEAD * L * ease(clamp((t - T.headA) / (T.headB - T.headA)));
     return L * (HEAD + (1 - HEAD) * easeOut(clamp((t - T.headB) / (T.tailB - T.headB))));
@@ -56,8 +56,12 @@
     // chase camera: behind and above the car, looking ahead along the road
     // camera follows the car's (smoothed) direction, not the road behind,
     // so it stays outside the tight head loop
-    const car = at(s), pa = at(s - 14), pb = at(s + 14);
-    const hd = Math.atan2(pb[0] - pa[0], pb[1] - pa[1]);
+    // smooth camera direction: average of the road direction over a long
+    // stretch behind the car, so corners of the letter don't jerk the view
+    const car = at(s);
+    let sx = 0, sy = 0;
+    for (let d = -46; d <= 10; d += 4) { const q = at(s + d); const w = 1 - Math.abs(d + 18) / 40; sx += Math.sin(q[2]) * w; sy += Math.cos(q[2]) * w; }
+    const hd = Math.atan2(sx, sy);
     const dx = Math.sin(hd), dy = Math.cos(hd);
     const chasePos = [car[0] - dx * 46, car[1] - dy * 46, 26], chaseTgt = [car[0] + dx * 34, car[1] + dy * 34, 0];
     const finPos = [CENTER[0], CENTER[1], FINAL_H], finTgt = [CENTER[0], CENTER[1] - 0.001, 0];
@@ -109,7 +113,10 @@
       }
     }
     quads.sort((a, b) => b.depth - a.depth);
-    const pz = k < 0.5 ? proj(car[0], car[1], 0) : proj(CENTER[0], CENTER[1], 0);
+    // line widths scale smoothly from the car view to the top view
+    const pc = proj(car[0], car[1], 0), pm = proj(CENTER[0], CENTER[1], 0);
+    const scCar = pc ? focal / pc[2] : 1, scTop = pm ? focal / pm[2] : 1;
+    const pz = [0, 0, focal / (scCar + (scTop - scCar) * k)];
     // soft blue glow under the road
     if (s > 12) {
     ctx.save();
@@ -154,7 +161,7 @@
       }
     }
     // rest of the word on the ground, once we look from above
-    const a = clamp((t - T.restA) / 0.6);
+    const a = clamp((t - T.restA) / 1.0);
     if (a > 0) {
       const o = proj(0, 0, 0), ex = proj(1, 0, 0), ey = proj(0, -1, 0);
       if (o && ex && ey) {
@@ -186,7 +193,7 @@
       done = true; setTimeout(() => document.getElementById('splash')?.classList.add('gone'), 6000);
       return;
     }
-    if (t < T.end + 0.3) requestAnimationFrame(loop); else finish();
+    if (t < T.end + 0.6) requestAnimationFrame(loop); else finish();
   };
   if (!window.__introNoAuto) requestAnimationFrame(loop);
   document.getElementById('splash')?.addEventListener('click', finish);

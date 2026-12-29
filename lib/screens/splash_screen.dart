@@ -21,9 +21,9 @@ class SplashScreen extends StatefulWidget {
 
 class _SplashScreenState extends State<SplashScreen>
     with SingleTickerProviderStateMixin {
-  static const _end = 3.6; // seconds
+  static const _end = 6.2; // seconds
   late final AnimationController _c = AnimationController(
-      vsync: this, duration: const Duration(milliseconds: 3600))
+      vsync: this, duration: const Duration(milliseconds: 6200))
     ..forward();
   Timer? _timer;
   bool _left = false;
@@ -32,7 +32,7 @@ class _SplashScreenState extends State<SplashScreen>
   @override
   void initState() {
     super.initState();
-    _timer = Timer(const Duration(milliseconds: 3900), _go);
+    _timer = Timer(const Duration(milliseconds: 6800), _go);
   }
 
   void _go() {
@@ -54,7 +54,7 @@ class _SplashScreenState extends State<SplashScreen>
   }
 
   double _fade(double t, double start) =>
-      Curves.easeOut.transform(((t - start) / 0.6).clamp(0.0, 1.0));
+      Curves.easeOut.transform(((t - start) / 0.9).clamp(0.0, 1.0));
 
   @override
   Widget build(BuildContext context) {
@@ -89,7 +89,7 @@ class _SplashScreenState extends State<SplashScreen>
                     right: 0,
                     top: below + 34,
                     child: Opacity(
-                      opacity: _fade(t, 2.9),
+                      opacity: _fade(t, 5.2),
                       child: const Text('WADDINI',
                           textAlign: TextAlign.center,
                           style: TextStyle(
@@ -104,7 +104,7 @@ class _SplashScreenState extends State<SplashScreen>
                     right: 0,
                     top: below + 64,
                     child: Opacity(
-                      opacity: _fade(t, 3.05),
+                      opacity: _fade(t, 5.45),
                       child: Text(
                         tr('دليلك في شوارع بغداد', "Your guide to Baghdad's streets"),
                         textAlign: TextAlign.center,
@@ -121,7 +121,7 @@ class _SplashScreenState extends State<SplashScreen>
                     bottom: 30,
                     child: SafeArea(
                       child: Opacity(
-                        opacity: _fade(t, 3.05),
+                        opacity: _fade(t, 5.45),
                         child: const Text('Ai Cell',
                             textAlign: TextAlign.center,
                             style: TextStyle(
@@ -196,8 +196,8 @@ class _IntroPainter extends CustomPainter {
   final double t;
   _IntroPainter(this.sc, this.t);
 
-  static const headA = 0.25, headB = 1.35, tailB = 2.05, riseA = 1.5, riseB = 2.9;
-  static const restA = 2.45;
+  static const headA = 0.4, headB = 2.6, tailB = 3.9, riseA = 3.0, riseB = 5.3;
+  static const restA = 4.6;
   static const center = Offset(200, -178);
   static const finalH = 400.0;
 
@@ -219,8 +219,17 @@ class _IntroPainter extends CustomPainter {
     final s = _built();
     final k = _ease(_clamp((t - riseA) / (riseB - riseA)));
     // chase camera: follows the car's smoothed direction
-    final car = sc.at(s), pa = sc.at(s - 14), pb = sc.at(s + 14);
-    final hd = math.atan2(pb.$1 - pa.$1, pb.$2 - pa.$2);
+    // smooth camera direction: weighted average of the road direction over
+    // a long stretch behind the car, so the letter's corners don't jerk it
+    final car = sc.at(s);
+    var sx = 0.0, sy = 0.0;
+    for (var d = -46.0; d <= 10; d += 4) {
+      final q = sc.at(s + d);
+      final wgt = 1 - (d + 18).abs() / 40;
+      sx += math.sin(q.$3) * wgt;
+      sy += math.cos(q.$3) * wgt;
+    }
+    final hd = math.atan2(sx, sy);
     final dx = math.sin(hd), dy = math.cos(hd);
     final chasePos = _V(car.$1 - dx * 46, car.$2 - dy * 46, 26);
     final chaseTgt = _V(car.$1 + dx * 34, car.$2 + dy * 34, 0);
@@ -302,8 +311,10 @@ class _IntroPainter extends CustomPainter {
       }
     }
     quads.sort((a, b) => b.$3.compareTo(a.$3));
-    final ref = k < 0.5 ? proj(car.$1, car.$2, 0) : proj(center.dx, center.dy, 0);
-    final scale = math.min(2.2, ref == null ? 1.0 : focal / ref.$3);
+    // line widths scale smoothly from the car view to the top view
+    final pc = proj(car.$1, car.$2, 0), pm = proj(center.dx, center.dy, 0);
+    final scCar = pc == null ? 1.0 : focal / pc.$3, scTop = pm == null ? 1.0 : focal / pm.$3;
+    final scale = math.min(2.2, scCar + (scTop - scCar) * k);
     // soft blue glow under the road
     if (s > 12) {
       canvas.drawPath(
@@ -386,7 +397,7 @@ class _IntroPainter extends CustomPainter {
     }
 
     // rest of the word on the ground once seen from above
-    final a = _clamp((t - restA) / 0.6);
+    final a = _clamp((t - restA) / 1.0);
     if (a > 0) {
       final o = proj(0, 0, 0), ex = proj(1, 0, 0), ey = proj(0, -1, 0);
       if (o != null && ex != null && ey != null) {
