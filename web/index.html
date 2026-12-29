@@ -24,14 +24,18 @@
         <stop offset="0" stop-color="#3A4358"/><stop offset="1" stop-color="#5A6684"/>
       </linearGradient>
       <filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="4"/></filter>
-      <mask id="lineMask"><path class="draw" pathLength="1000" d="M 540 420 C 430 340, 336 262, 324 145 A 24 24 0 1 0 300 169 C 320 170, 330 186, 325 208 C 318 238, 286 252, 244 254" fill="none" stroke="#fff" stroke-width="30" stroke-linecap="round"/></mask>
+      <mask id="lineMask"><path class="draw" pathLength="1000" d="M 317 162 A 24 24 0 0 0 300 121 A 24 24 0 1 0 317 162 C 333 178, 331 196, 325 210 C 318 238, 286 252, 244 254" fill="none" stroke="#fff" stroke-width="30" stroke-linecap="round"/></mask>
     </defs>
     <g transform="translate(-14 0)">
     <!-- road: glow, asphalt, edges, yellow centre dashes -->
-    <path class="draw glowp" pathLength="1000" d="M 540 420 C 430 340, 336 262, 324 145 A 24 24 0 1 0 300 169 C 320 170, 330 186, 325 208 C 318 238, 286 252, 244 254" fill="none" stroke="#2F80ED" stroke-width="30" stroke-linecap="round" filter="url(#glow)" opacity=".55"/>
-    <path class="draw" pathLength="1000" d="M 540 420 C 430 340, 336 262, 324 145 A 24 24 0 1 0 300 169 C 320 170, 330 186, 325 208 C 318 238, 286 252, 244 254" fill="none" stroke="#E9EDF5" stroke-width="22" stroke-linecap="round"/>
-    <path class="draw" pathLength="1000" d="M 540 420 C 430 340, 336 262, 324 145 A 24 24 0 1 0 300 169 C 320 170, 330 186, 325 208 C 318 238, 286 252, 244 254" fill="none" stroke="url(#roadG)" stroke-width="18" stroke-linecap="round"/>
-    <path mask="url(#lineMask)" d="M 540 420 C 430 340, 336 262, 324 145 A 24 24 0 1 0 300 169 C 320 170, 330 186, 325 208 C 318 238, 286 252, 244 254" fill="none" stroke="#FFC72C" stroke-width="2.2" stroke-dasharray="7 6"/>
+    <!-- 3D thickness of the road (side wall + shadow) -->
+    <path class="draw" pathLength="1000" d="M 317 162 A 24 24 0 0 0 300 121 A 24 24 0 1 0 317 162 C 333 178, 331 196, 325 210 C 318 238, 286 252, 244 254" transform="translate(0 12)" fill="none" stroke="#000" stroke-opacity=".45" stroke-width="22" stroke-linecap="round" filter="url(#glow)"/>
+    <path class="draw" pathLength="1000" d="M 317 162 A 24 24 0 0 0 300 121 A 24 24 0 1 0 317 162 C 333 178, 331 196, 325 210 C 318 238, 286 252, 244 254" transform="translate(0 8)" fill="none" stroke="#1B2131" stroke-width="22" stroke-linecap="round"/>
+    <path class="draw" pathLength="1000" d="M 317 162 A 24 24 0 0 0 300 121 A 24 24 0 1 0 317 162 C 333 178, 331 196, 325 210 C 318 238, 286 252, 244 254" transform="translate(0 4)" fill="none" stroke="#262E42" stroke-width="22" stroke-linecap="round"/>
+    <path class="draw glowp" pathLength="1000" d="M 317 162 A 24 24 0 0 0 300 121 A 24 24 0 1 0 317 162 C 333 178, 331 196, 325 210 C 318 238, 286 252, 244 254" fill="none" stroke="#2F80ED" stroke-width="30" stroke-linecap="round" filter="url(#glow)" opacity=".55"/>
+    <path class="draw" pathLength="1000" d="M 317 162 A 24 24 0 0 0 300 121 A 24 24 0 1 0 317 162 C 333 178, 331 196, 325 210 C 318 238, 286 252, 244 254" fill="none" stroke="#E9EDF5" stroke-width="22" stroke-linecap="round"/>
+    <path class="draw" pathLength="1000" d="M 317 162 A 24 24 0 0 0 300 121 A 24 24 0 1 0 317 162 C 333 178, 331 196, 325 210 C 318 238, 286 252, 244 254" fill="none" stroke="url(#roadG)" stroke-width="18" stroke-linecap="round"/>
+    <path mask="url(#lineMask)" d="M 317 162 A 24 24 0 0 0 300 121 A 24 24 0 1 0 317 162 C 333 178, 331 196, 325 210 C 318 238, 286 252, 244 254" fill="none" stroke="#FFC72C" stroke-width="2.2" stroke-dasharray="7 6"/>
     <!-- car driving along the road -->
     <g class="car"><path d="M0 -9 L7 8 L0 4 L-7 8 Z" fill="#fff" stroke="#2F80ED" stroke-width="2" stroke-linejoin="round"/></g>
     <!-- rest of the word -->

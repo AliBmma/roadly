@@ -33,7 +33,7 @@
 
   // Intro: road draws و (≈2 s), دّيني appears, then tagline; tap to skip.
   const hideSplash = () => $('splash').classList.add('gone');
-  setTimeout(hideSplash, 3500);
+  setTimeout(hideSplash, 3200);
   $('splash').addEventListener('click', hideSplash);
 
   if (!TOKEN || TOKEN.startsWith('__')) {

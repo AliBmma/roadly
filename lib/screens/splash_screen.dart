@@ -20,7 +20,7 @@ class SplashScreen extends StatefulWidget {
 
 class _SplashScreenState extends State<SplashScreen>
     with SingleTickerProviderStateMixin {
-  static const _total = 3400; // ms
+  static const _total = 3100; // ms
   late final AnimationController _c = AnimationController(
       vsync: this, duration: const Duration(milliseconds: _total))
     ..forward();
@@ -67,10 +67,10 @@ class _SplashScreenState extends State<SplashScreen>
         child: AnimatedBuilder(
           animation: _c,
           builder: (context, _) {
-            final road = _phase(250, 1700, const Cubic(.55, .1, .3, 1));
-            final rest = _phase(1850, 700);
-            final latin = _phase(2450, 600);
-            final tag = _phase(2700, 600);
+            final road = _phase(250, 1400, const Cubic(.5, .05, .3, 1));
+            final rest = _phase(1550, 700);
+            final latin = _phase(2150, 600);
+            final tag = _phase(2400, 600);
             return Container(
               decoration: const BoxDecoration(
                 gradient: RadialGradient(
@@ -136,13 +136,13 @@ class _IntroPainter extends CustomPainter {
 
   /// The road shaped like و, in a 400×300 design box (same as the website).
   static Path _waw() {
+    // Only the letter itself: starts at the head like handwriting.
+    // Closed head (a full loop from its lower-right), then stem and tail.
+    final head = Rect.fromCircle(center: const Offset(300, 145), radius: 24);
     return Path()
-      ..moveTo(540, 420)
-      ..cubicTo(430, 340, 336, 262, 324, 145)
-      // head of و: from its right side, over the top, round to the bottom
-      ..arcTo(Rect.fromCircle(center: const Offset(300, 145), radius: 24), 0,
-          -1.5 * math.pi, false)
-      ..cubicTo(320, 170, 330, 186, 325, 208)
+      ..moveTo(317, 162)
+      ..arcTo(head, math.pi / 4, -2 * math.pi + 0.001, false)
+      ..cubicTo(333, 178, 331, 196, 325, 210)
       ..cubicTo(318, 238, 286, 252, 244, 254);
   }
 
@@ -164,6 +164,24 @@ class _IntroPainter extends CustomPainter {
     final len = metric.length * road;
     if (len > 0) {
       final part = metric.extractPath(0, len);
+      // 3D: shadow + side wall (thickness) under the road surface
+      canvas.drawPath(
+          part.shift(const Offset(0, 12)),
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeCap = StrokeCap.round
+            ..strokeWidth = 22
+            ..color = Colors.black.withValues(alpha: .45)
+            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4));
+      for (final (dy, col) in [(8.0, const Color(0xFF1B2131)), (4.0, const Color(0xFF262E42))]) {
+        canvas.drawPath(
+            part.shift(Offset(0, dy)),
+            Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeCap = StrokeCap.round
+              ..strokeWidth = 22
+              ..color = col);
+      }
       canvas.drawPath(
           part,
           Paint()
