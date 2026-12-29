@@ -32,9 +32,8 @@
   }
 
   // Intro: road draws و (≈2 s), دّيني appears, then tagline; tap to skip.
-  const hideSplash = () => $('splash').classList.add('gone');
-  setTimeout(hideSplash, 3800);
-  $('splash').addEventListener('click', hideSplash);
+  // (intro.js plays the 3D intro and hides the splash; this is a safety net)
+  setTimeout(() => $('splash').classList.add('gone'), 6000);
 
   if (!TOKEN || TOKEN.startsWith('__')) {
     toast('Mapbox token missing', 10000);
