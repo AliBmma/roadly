@@ -31,7 +31,10 @@
     toast._t = setTimeout(() => (t.hidden = true), ms);
   }
 
-  setTimeout(() => $('splash').classList.add('gone'), 1500);
+  // Intro: road draws و (≈2 s), دّيني appears, then tagline; tap to skip.
+  const hideSplash = () => $('splash').classList.add('gone');
+  setTimeout(hideSplash, 3500);
+  $('splash').addEventListener('click', hideSplash);
 
   if (!TOKEN || TOKEN.startsWith('__')) {
     toast('Mapbox token missing', 10000);

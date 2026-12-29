@@ -1,11 +1,15 @@
 import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
 import '../l10n.dart';
 
-/// Simple, clean launch screen for ودّيني (Waddini): logo and name on a
-/// light background with a short smooth animation, then the map.
+/// Launch intro for ودّيني (Waddini): a road draws itself and curls into
+/// the letter و (a car drives along it), then دّيني appears beside it to
+/// complete the name, then "WADDINI" and the tagline. Tap to skip.
+/// (و never joins the next letter, so the road-drawn و + دّيني reads right.)
 class SplashScreen extends StatefulWidget {
   final Widget next;
   const SplashScreen({super.key, required this.next});
@@ -16,8 +20,9 @@ class SplashScreen extends StatefulWidget {
 
 class _SplashScreenState extends State<SplashScreen>
     with SingleTickerProviderStateMixin {
+  static const _total = 3400; // ms
   late final AnimationController _c = AnimationController(
-      vsync: this, duration: const Duration(milliseconds: 1100))
+      vsync: this, duration: const Duration(milliseconds: _total))
     ..forward();
   Timer? _timer;
   bool _left = false;
@@ -25,14 +30,14 @@ class _SplashScreenState extends State<SplashScreen>
   @override
   void initState() {
     super.initState();
-    _timer = Timer(const Duration(milliseconds: 1700), _go);
+    _timer = Timer(const Duration(milliseconds: _total + 150), _go);
   }
 
   void _go() {
     if (_left || !mounted) return;
     _left = true;
     Navigator.of(context).pushReplacement(PageRouteBuilder<void>(
-      transitionDuration: const Duration(milliseconds: 450),
+      transitionDuration: const Duration(milliseconds: 550),
       pageBuilder: (_, __, ___) => widget.next,
       transitionsBuilder: (_, a, __, child) =>
           FadeTransition(opacity: a, child: child),
@@ -46,78 +51,212 @@ class _SplashScreenState extends State<SplashScreen>
     super.dispose();
   }
 
+  /// 0..1 progress of a phase that runs from [startMs] for [lenMs].
+  double _phase(double startMs, double lenMs, [Curve curve = Curves.easeOut]) {
+    final t = ((_c.value * _total - startMs) / lenMs).clamp(0.0, 1.0);
+    return curve.transform(t);
+  }
+
   @override
   Widget build(BuildContext context) {
-    final logo = CurvedAnimation(
-        parent: _c, curve: const Interval(0, 0.6, curve: Curves.easeOutBack));
-    final name = CurvedAnimation(
-        parent: _c, curve: const Interval(0.3, 0.8, curve: Curves.easeOut));
-    final tag = CurvedAnimation(
-        parent: _c, curve: const Interval(0.55, 1, curve: Curves.easeOut));
-
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: const Color(0xFF070E1D),
       body: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: _go,
-        child: SizedBox.expand(
-          child: Stack(
-            children: [
-              Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    ScaleTransition(
-                      scale: Tween(begin: 0.8, end: 1.0).animate(logo),
-                      child: FadeTransition(
-                        opacity: logo,
-                        child: Image.asset('assets/icon/logo.png', width: 230),
-                      ),
+        child: AnimatedBuilder(
+          animation: _c,
+          builder: (context, _) {
+            final road = _phase(250, 1700, const Cubic(.55, .1, .3, 1));
+            final rest = _phase(1850, 700);
+            final latin = _phase(2450, 600);
+            final tag = _phase(2700, 600);
+            return Container(
+              decoration: const BoxDecoration(
+                gradient: RadialGradient(
+                  center: Alignment(0, -0.3),
+                  radius: 1.2,
+                  colors: [Color(0xFF12305A), Color(0xFF0B1A33), Color(0xFF070E1D)],
+                  stops: [0, .45, 1],
+                ),
+              ),
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: CustomPaint(
+                      painter: _IntroPainter(road: road, rest: rest, latin: latin),
                     ),
-                    const SizedBox(height: 18),
-                    FadeTransition(
-                      opacity: name,
-                      child: Container(
-                        width: 46,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFFDB727),
-                          borderRadius: BorderRadius.circular(2),
+                  ),
+                  Align(
+                    alignment: const Alignment(0, 0.32),
+                    child: Opacity(
+                      opacity: tag,
+                      child: Transform.translate(
+                        offset: Offset(0, 6 * (1 - tag)),
+                        child: Text(
+                          tr('دليلك في شوارع بغداد', "Your guide to Baghdad's streets"),
+                          style: const TextStyle(
+                              color: Color(0xFFC9D4E8),
+                              fontSize: 17,
+                              fontWeight: FontWeight.w600),
                         ),
                       ),
                     ),
-                    const SizedBox(height: 6),
-                    FadeTransition(
-                      opacity: tag,
-                      child: Text(
-                        tr('دليلك في شوارع بغداد', 'Waddini · your way around Baghdad'),
-                        style: const TextStyle(
-                            fontSize: 16, color: Color(0xFF0A4F4A)),
+                  ),
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 30,
+                    child: SafeArea(
+                      child: Opacity(
+                        opacity: tag,
+                        child: const Text('Ai Cell',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                                color: Color(0xFF7F8BA6),
+                                fontSize: 12,
+                                letterSpacing: 3,
+                                fontWeight: FontWeight.w600)),
                       ),
                     ),
-                  ],
-                ),
-              ),
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 34,
-                child: FadeTransition(
-                  opacity: tag,
-                  child: const Text(
-                    'Ai Cell',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                        color: Color(0xFFB0B7C3),
-                        fontSize: 12,
-                        letterSpacing: 2),
                   ),
-                ),
+                ],
               ),
-            ],
-          ),
+            );
+          },
         ),
       ),
     );
   }
+}
+
+class _IntroPainter extends CustomPainter {
+  final double road, rest, latin;
+  _IntroPainter({required this.road, required this.rest, required this.latin});
+
+  /// The road shaped like و, in a 400×300 design box (same as the website).
+  static Path _waw() {
+    return Path()
+      ..moveTo(540, 420)
+      ..cubicTo(430, 340, 336, 262, 324, 145)
+      // head of و: from its right side, over the top, round to the bottom
+      ..arcTo(Rect.fromCircle(center: const Offset(300, 145), radius: 24), 0,
+          -1.5 * math.pi, false)
+      ..cubicTo(320, 170, 330, 186, 325, 208)
+      ..cubicTo(318, 238, 286, 252, 244, 254);
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // Fit the 400×300 design box like the website (86% width, max 460).
+    final w = math.min(size.width * 0.86, 460.0);
+    final s = w / 400;
+    final ox = (size.width - w) / 2;
+    final oy = size.height * 0.5 - 190 * s;
+    canvas.save();
+    canvas.translate(ox, oy);
+    canvas.scale(s);
+
+    // ---- road (drawn up to [road] of its length)
+    canvas.save();
+    canvas.translate(-14, 0);
+    final metric = _waw().computeMetrics().first;
+    final len = metric.length * road;
+    if (len > 0) {
+      final part = metric.extractPath(0, len);
+      canvas.drawPath(
+          part,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeCap = StrokeCap.round
+            ..strokeWidth = 30
+            ..color = const Color(0xFF2F80ED).withValues(alpha: .55)
+            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4));
+      canvas.drawPath(
+          part,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeCap = StrokeCap.round
+            ..strokeWidth = 22
+            ..color = const Color(0xFFE9EDF5));
+      canvas.drawPath(
+          part,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeCap = StrokeCap.round
+            ..strokeWidth = 18
+            ..shader = ui.Gradient.linear(const Offset(0, 300),
+                const Offset(0, 100), [const Color(0xFF3A4358), const Color(0xFF5A6684)]));
+      // yellow centre dashes
+      final dash = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.2
+        ..color = const Color(0xFFFFC72C);
+      for (var d = 0.0; d < len; d += 13) {
+        canvas.drawPath(metric.extractPath(d, math.min(d + 7, len)), dash);
+      }
+      // the car driving at the front of the road
+      if (road < 0.98) {
+        final tan = metric.getTangentForOffset(len);
+        if (tan != null) {
+          canvas.save();
+          canvas.translate(tan.position.dx, tan.position.dy);
+          canvas.rotate(-tan.angle + math.pi / 2);
+          final car = Path()
+            ..moveTo(0, -9)
+            ..lineTo(7, 8)
+            ..lineTo(0, 4)
+            ..lineTo(-7, 8)
+            ..close();
+          canvas.drawPath(car, Paint()..color = Colors.white);
+          canvas.drawPath(
+              car,
+              Paint()
+                ..style = PaintingStyle.stroke
+                ..strokeWidth = 2
+                ..strokeJoin = StrokeJoin.round
+                ..color = const Color(0xFF2F80ED));
+          canvas.restore();
+        }
+      }
+    }
+
+    // ---- rest of the word: دّيني, its right edge next to the و
+    if (rest > 0) {
+      final tp = TextPainter(
+        text: TextSpan(
+          text: 'دّيني',
+          style: TextStyle(
+              fontSize: 104,
+              fontWeight: FontWeight.w800,
+              color: Colors.white.withValues(alpha: rest)),
+        ),
+        textDirection: TextDirection.rtl,
+      )..layout();
+      final base = tp.computeDistanceToActualBaseline(TextBaseline.alphabetic);
+      tp.paint(canvas, Offset(256 - tp.width + 18 * (1 - rest), 200 - base));
+    }
+    canvas.restore();
+
+    // ---- WADDINI
+    if (latin > 0) {
+      final tp = TextPainter(
+        text: TextSpan(
+          text: 'WADDINI',
+          style: TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 9,
+              color: const Color(0xFF8FB8FF).withValues(alpha: latin)),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(canvas, Offset(200 - tp.width / 2 + 4.5, 276 + 6 * (1 - latin)));
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_IntroPainter old) =>
+      old.road != road || old.rest != rest || old.latin != latin;
 }
