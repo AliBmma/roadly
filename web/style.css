@@ -18,19 +18,27 @@ button { font: inherit; cursor: pointer; border: 0; }
 #splash { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: center;
   background: radial-gradient(120% 80% at 50% 35%, #12305A 0%, #0B1A33 45%, #070E1D 100%); transition: opacity .6s ease; }
 #splash.gone { opacity: 0; pointer-events: none; }
-#splash .intro { width: min(86vw, 460px); height: auto; overflow: visible; }
-#splash .draw { stroke-dasharray: 1000; stroke-dashoffset: 1000; animation: wDraw 1.4s cubic-bezier(.5,.05,.3,1) .25s forwards; }
+#splash .intro { width: min(86vw, 460px); height: auto; overflow: visible; transform-origin: 71.5% 48%;
+  animation: wCam 2.7s cubic-bezier(.6,0,.25,1) forwards; will-change: transform; }
+#splash .draw { stroke-dasharray: 1000; stroke-dashoffset: 1000; animation: wDraw 1.75s linear .2s forwards; }
 #splash .car { offset-path: path('M 317 162 A 24 24 0 0 0 300 121 A 24 24 0 1 0 317 162 C 333 178, 331 196, 325 210 C 318 238, 286 252, 244 254');
-  offset-rotate: auto 90deg; offset-distance: 0%; opacity: 0; animation: wCar 1.4s cubic-bezier(.5,.05,.3,1) .25s forwards; }
+  offset-rotate: auto 90deg; offset-distance: 0%; opacity: 0; animation: wCar 1.75s linear .2s forwards; }
 #splash .rest { font: 800 104px "Noto Kufi Arabic", "Segoe UI", Tahoma, system-ui, sans-serif; fill: #fff; opacity: 0;
-  animation: wRest .7s ease-out 1.55s forwards; }
+  animation: wRest .7s ease-out 2.2s forwards; }
 #splash .latin { font: 600 17px system-ui, -apple-system, "Segoe UI", sans-serif; letter-spacing: 9px; fill: #8FB8FF; opacity: 0;
-  animation: wFade .6s ease-out 2.15s forwards; }
-#splash .tag { margin: 4px 0 0; color: #C9D4E8; font: 600 17px system-ui, sans-serif; opacity: 0; animation: wFade .6s ease-out 2.4s forwards; }
+  animation: wFade .6s ease-out 2.7s forwards; }
+#splash .tag { margin: 4px 0 0; color: #C9D4E8; font: 600 17px system-ui, sans-serif; opacity: 0; animation: wFade .6s ease-out 2.9s forwards; }
 #splash .by { position: absolute; bottom: max(26px, env(safe-area-inset-bottom)); color: #7F8BA6; letter-spacing: 3px; font: 600 12px system-ui, sans-serif;
-  opacity: 0; animation: wFade .6s ease-out 2.4s forwards; }
-@keyframes wDraw { to { stroke-dashoffset: 0; } }
-@keyframes wCar { 0% { opacity: 1; offset-distance: 0%; } 88% { opacity: 1; } 100% { offset-distance: 100%; opacity: 0; } }
+  opacity: 0; animation: wFade .6s ease-out 2.9s forwards; }
+/* head circle first (≈51% of the letter), then stem + tail */
+@keyframes wDraw { 0% { stroke-dashoffset: 1000; animation-timing-function: cubic-bezier(.4,0,.4,1); }
+  55% { stroke-dashoffset: 490; animation-timing-function: cubic-bezier(.4,0,.2,1); } 100% { stroke-dashoffset: 0; } }
+/* camera: close and tilted over the road, then pulls back to the full word */
+@keyframes wCam { 0% { transform: perspective(620px) translateX(-21.5%) rotateX(56deg) scale(3.3); }
+  42% { transform: perspective(620px) translateX(-21.5%) rotateX(46deg) scale(2.7); }
+  100% { transform: perspective(620px) translateX(0) rotateX(0deg) scale(1); } }
+@keyframes wCar { 0% { opacity: 1; offset-distance: 0%; animation-timing-function: cubic-bezier(.4,0,.4,1); }
+  55% { offset-distance: 51%; animation-timing-function: cubic-bezier(.4,0,.2,1); } 92% { opacity: 1; } 100% { offset-distance: 100%; opacity: 0; } }
 @keyframes wRest { from { opacity: 0; transform: translateX(18px); } to { opacity: 1; transform: none; } }
 @keyframes wFade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { #splash * { animation-duration: .01s !important; animation-delay: 0s !important; } }

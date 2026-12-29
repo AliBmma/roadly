@@ -20,7 +20,7 @@ class SplashScreen extends StatefulWidget {
 
 class _SplashScreenState extends State<SplashScreen>
     with SingleTickerProviderStateMixin {
-  static const _total = 3100; // ms
+  static const _total = 3600; // ms
   late final AnimationController _c = AnimationController(
       vsync: this, duration: const Duration(milliseconds: _total))
     ..forward();
@@ -67,10 +67,19 @@ class _SplashScreenState extends State<SplashScreen>
         child: AnimatedBuilder(
           animation: _c,
           builder: (context, _) {
-            final road = _phase(250, 1400, const Cubic(.5, .05, .3, 1));
-            final rest = _phase(1550, 700);
-            final latin = _phase(2150, 600);
-            final tag = _phase(2400, 600);
+            // Road: the head circle first, then stem + tail.
+            final headP = _phase(200, 1000, const Cubic(.4, 0, .4, 1));
+            final tailP = _phase(1200, 750, const Cubic(.4, 0, .2, 1));
+            final road = 0.51 * headP + 0.49 * tailP;
+            // Camera: close and tilted over the road, then pulls back.
+            final hold = _phase(0, 1130, Curves.linear);
+            final pull = _phase(1130, 1570, const Cubic(.6, 0, .25, 1));
+            final rot = (56 - 10 * hold) * (1 - pull);
+            final zoom = 1 + ((3.3 - 0.6 * hold) - 1) * (1 - pull);
+            final shift = -0.215 * (1 - pull);
+            final rest = _phase(2200, 700);
+            final latin = _phase(2700, 600);
+            final tag = _phase(2900, 600);
             return Container(
               decoration: const BoxDecoration(
                 gradient: RadialGradient(
@@ -84,7 +93,7 @@ class _SplashScreenState extends State<SplashScreen>
                 children: [
                   Positioned.fill(
                     child: CustomPaint(
-                      painter: _IntroPainter(road: road, rest: rest, latin: latin),
+                      painter: _IntroPainter(road: road, rest: rest, latin: latin, rot: rot, zoom: zoom, shift: shift),
                     ),
                   ),
                   Align(
@@ -132,7 +141,14 @@ class _SplashScreenState extends State<SplashScreen>
 
 class _IntroPainter extends CustomPainter {
   final double road, rest, latin;
-  _IntroPainter({required this.road, required this.rest, required this.latin});
+  final double rot, zoom, shift; // camera: tilt (deg), zoom, sideways (× width)
+  _IntroPainter(
+      {required this.road,
+      required this.rest,
+      required this.latin,
+      this.rot = 0,
+      this.zoom = 1,
+      this.shift = 0});
 
   /// The road shaped like و, in a 400×300 design box (same as the website).
   static Path _waw() {
@@ -154,6 +170,17 @@ class _IntroPainter extends CustomPainter {
     final ox = (size.width - w) / 2;
     final oy = size.height * 0.5 - 190 * s;
     canvas.save();
+    // 3D camera around the head of و (like the website's CSS perspective).
+    if (rot != 0 || zoom != 1 || shift != 0) {
+      final hx = ox + 286 * s, hy = oy + 145 * s;
+      final m = Matrix4.identity()
+        ..translate(hx + shift * w, hy)
+        ..setEntry(3, 2, 1 / 620)
+        ..rotateX(rot * math.pi / 180)
+        ..scale(zoom, zoom, 1)
+        ..translate(-hx, -hy);
+      canvas.transform(m.storage);
+    }
     canvas.translate(ox, oy);
     canvas.scale(s);
 
@@ -276,5 +303,9 @@ class _IntroPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_IntroPainter old) =>
-      old.road != road || old.rest != rest || old.latin != latin;
+      old.road != road ||
+      old.rest != rest ||
+      old.latin != latin ||
+      old.rot != rot ||
+      old.zoom != zoom;
 }
