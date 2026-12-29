@@ -125,6 +125,17 @@ class _Pose {
   }
 
   /// Sideways distance (m, + = right) of the road point seen at [s].
+  /// Screen point → road point (sideways, forward) in meters from the camera.
+  (double, double)? groundPoint(Offset s) {
+    final (px, py) = unroll(s);
+    final xc = px / focal, yc = -py / focal;
+    final dirZ = yc * u[2] + f[2];
+    if (dirZ > -0.01) return null;
+    final t = height / -dirZ;
+    final ce = math.cos(elev), se = math.sin(elev);
+    return (t * xc, t * (ce - yc * se));
+  }
+
   double? groundLateral(Offset s) {
     final (px, py) = unroll(s);
     final xc = px / focal, yc = -py / focal;
@@ -357,18 +368,46 @@ class _ArScreenState extends State<ArScreen>
 
   void _learn(LaneResult res, _Pose pose) {
     final info = widget.info.value;
-    // Road surface edges: keep the path on the street even without lines.
+    // Kerbs / road edges: keep the path on the road side of the nearest one
+    // (one lane in from it), even at night and without lane markings.
     final yr0 = res.height * 0.88;
-    final rl = res.roadLeft, rr = res.roadRight;
-    if (rl != null || rr != null) {
+    if (res.edges.isNotEmpty) {
       _roadSeenAt = DateTime.now();
-      final xl = rl == null ? null : pose.groundLateral(_toScreen(res, rl.xAt(yr0), yr0));
-      final xr = rr == null ? null : pose.groundLateral(_toScreen(res, rr.xAt(yr0), yr0));
-      var lo = (xl ?? -30) + 0.9, hi = (xr ?? 30) - 0.9;
-      if (lo < hi) {
-        var target = _lateral.clamp(lo, hi).toDouble();
-        if (xl != null && xr != null && xr - xl < 7) target = (xl + xr) / 2;
-        _lateral += (target - _lateral) * 0.2;
+      RoadEdge? best;
+      double bestLat = 0, bestDist = 1e9;
+      for (final e in res.edges) {
+        final x = pose.groundLateral(_toScreen(res, e.line.xAt(yr0), yr0));
+        if (x == null) continue;
+        final d = (x - _lateral).abs();
+        if (d < bestDist) {
+          bestDist = d;
+          best = e;
+          bestLat = x;
+        }
+      }
+      if (best != null) {
+        final wrongSide = best.roadOnLeft
+            ? _lateral > bestLat - 0.9
+            : _lateral < bestLat + 0.9;
+        if (wrongSide) {
+          final inside = best.roadOnLeft ? bestLat - 1.75 : bestLat + 1.75;
+          _lateral += (inside - _lateral) * 0.3;
+        }
+      }
+      // The strongest edge runs along the road: its direction fixes the
+      // compass (camera really points at road heading − edge angle).
+      if (info.hasGeo) {
+        final main = res.edges.first.line;
+        final farY = res.roiTop + (res.height * 0.96 - res.roiTop) * 0.35;
+        final ga = pose.groundPoint(_toScreen(res, main.xAt(yr0), yr0));
+        final gb = pose.groundPoint(_toScreen(res, main.xAt(farY), farY));
+        if (ga != null && gb != null && gb.$2 - ga.$2 > 3) {
+          final ang = math.atan2(gb.$1 - ga.$1, gb.$2 - ga.$2);
+          final (_, _, hRoad) = info.at(info.alongNow() + 10);
+          final yawTarget =
+              _wrap(hRoad - ang - (_psiEst ?? hRoad)) * 180 / math.pi - _yaw;
+          if (yawTarget.abs() < 60) _yawAuto += (yawTarget - _yawAuto) * 0.1;
+        }
       }
     }
     final l = res.left, r = res.right;

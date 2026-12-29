@@ -10,6 +10,14 @@ class LaneLine {
   double xAt(double y) => a * y + b;
 }
 
+/// A kerb / road edge line and which side of it the road is on.
+class RoadEdge {
+  final LaneLine line;
+  final bool roadOnLeft; // asphalt (darker side) is left of the line
+  final int votes;
+  const RoadEdge(this.line, this.roadOnLeft, this.votes);
+}
+
 class LaneResult {
   final int width, height; // processing image (portrait)
   final int roiTop; // first row searched (just under the horizon)
@@ -19,9 +27,11 @@ class LaneResult {
   final List<LaneLine> all;
   /// Edges of the road surface itself (works without lane markings).
   final LaneLine? roadLeft, roadRight;
+  /// Kerbs / road edges found this frame, strongest first.
+  final List<RoadEdge> edges;
   const LaneResult(this.width, this.height, this.roiTop, this.left, this.right,
       this.converging,
-      [this.all = const [], this.roadLeft, this.roadRight]);
+      [this.all = const [], this.roadLeft, this.roadRight, this.edges = const []]);
 }
 
 /// Finds painted lane lines in camera frames (pure Dart, small image):
@@ -31,6 +41,83 @@ class LaneDetector {
   static const _pw = 144; // processing width (portrait)
   LaneLine? _l, _r, _rl, _rr;
   DateTime _roadSeen = DateTime(2000);
+
+  /// Kerbs and road edges: long strong edges below the horizon (Sobel +
+  /// Hough). The road is the darker side (asphalt vs kerb / pavement).
+  /// Works at night and without lane markings.
+  List<RoadEdge> _kerbEdges(Uint8List g, int pw, int ph, int y0, int yBot) {
+    double at(int x, int y) => g[y * pw + x].toDouble();
+    final mags = <double>[];
+    final px = <int>[], py = <int>[], pm = <double>[];
+    for (var y = math.max(1, y0); y < yBot; y++) {
+      for (var x = 1; x < pw - 1; x++) {
+        final gx = (at(x + 1, y - 1) + 2 * at(x + 1, y) + at(x + 1, y + 1)) -
+            (at(x - 1, y - 1) + 2 * at(x - 1, y) + at(x - 1, y + 1));
+        final gy = (at(x - 1, y + 1) + 2 * at(x, y + 1) + at(x + 1, y + 1)) -
+            (at(x - 1, y - 1) + 2 * at(x, y - 1) + at(x + 1, y - 1));
+        final m = math.sqrt(gx * gx + gy * gy);
+        mags.add(m);
+        if (gx.abs() > 0.4 * gy.abs()) {
+          px.add(x);
+          py.add(y);
+          pm.add(m);
+        }
+      }
+    }
+    if (mags.isEmpty) return const [];
+    final sorted = List<double>.from(mags)..sort();
+    final th = math.max(25.0, sorted[(sorted.length * 0.85).floor()]);
+    const ns = 81;
+    final nb = (3 * pw / 2).ceil();
+    final acc = Int32List(ns * nb);
+    for (var j = 0; j < px.length; j++) {
+      if (pm[j] < th) continue;
+      for (var s = 0; s < ns; s++) {
+        final a = -3 + s * 0.075;
+        final b = ((px[j] + a * (yBot - py[j]) + pw) / 2).floor();
+        if (b >= 0 && b < nb) acc[s * nb + b]++;
+      }
+    }
+    final minV = 0.3 * (yBot - y0);
+    final cands = <(int, LaneLine)>[];
+    for (var s = 0; s < ns; s++) {
+      for (var b = 1; b < nb - 1; b++) {
+        final v = acc[s * nb + b];
+        if (v < minV || v < acc[s * nb + b - 1] || v < acc[s * nb + b + 1]) continue;
+        if (s > 0 && v < acc[(s - 1) * nb + b]) continue;
+        if (s < ns - 1 && v < acc[(s + 1) * nb + b]) continue;
+        final a = -3 + s * 0.075;
+        final xb = b * 2 + 1 - pw;
+        cands.add((v, LaneLine(a, xb - a * yBot)));
+      }
+    }
+    cands.sort((p, q) => q.$1.compareTo(p.$1));
+    final out = <RoadEdge>[];
+    for (final (v, ln) in cands) {
+      if (out.any((o) =>
+          (o.line.xAt(yBot.toDouble()) - ln.xAt(yBot.toDouble())).abs() < 6 &&
+          (o.line.xAt(y0.toDouble()) - ln.xAt(y0.toDouble())).abs() < 4)) {
+        continue;
+      }
+      var l = 0.0, r = 0.0, k = 0;
+      for (var y = y0 + 2; y < yBot; y += 2) {
+        final x = ln.xAt(y.toDouble()).round();
+        if (x < 7 || x >= pw - 7) continue;
+        for (var d = 2; d < 6; d++) {
+          l += at(x - d, y);
+          r += at(x + d, y);
+        }
+        k += 4;
+      }
+      if (k < 16) continue;
+      l /= k;
+      r /= k;
+      if ((l - r).abs() < 8) continue;
+      out.add(RoadEdge(ln, l < r, v));
+      if (out.length >= 4) break;
+    }
+    return out;
+  }
 
   /// Road surface: colour of the patch just in front of the car, then scan
   /// each row sideways until the surface ends (kerb, sand, wall, parked
@@ -271,7 +358,16 @@ class LaneDetector {
       final yv = (r.b - l.b) / (l.a - r.a);
       converging = yv > y0 + 0.2 * (yBot - y0) && yv < ph;
     }
-    final (rl, rr) = _roadEdges(g, pw, ph, y0, yBot);
+    final edges = _kerbEdges(g, pw, ph, y0, yBot);
+    // For the outline: nearest edge with the road on its right (left kerb)
+    // and nearest with the road on its left (right kerb).
+    LaneLine? pick(bool roadOnLeft) {
+      for (final e in edges) {
+        if (e.roadOnLeft == roadOnLeft) return e.line;
+      }
+      return null;
+    }
+    final rl = pick(false), rr = pick(true);
     LaneLine? soft(LaneLine? old, LaneLine? fresh) {
       if (fresh == null) return old;
       if (old == null || now.difference(_roadSeen).inMilliseconds > 900) {
@@ -286,6 +382,6 @@ class LaneDetector {
       _rl = null;
       _rr = null;
     }
-    return LaneResult(pw, ph, y0, l, r, converging, all, _rl, _rr);
+    return LaneResult(pw, ph, y0, l, r, converging, all, _rl, _rr, edges);
   }
 }
