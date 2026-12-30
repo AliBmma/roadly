@@ -688,6 +688,7 @@
   // World-locked camera direction (compass), so the path stays on the street
   // when the phone turns. Null until the phone reports an absolute heading.
   let camHeading = null;
+  let headOffset = null; // phone direction minus road direction (slowly learned)
   let fix = null; // { along, t, speed }
   function onOrient(e) {
     if (e.beta == null) return;
@@ -695,18 +696,19 @@
     tilt.beta += (e.beta - tilt.beta) * k;
     tilt.gamma += (e.gamma - tilt.gamma) * k;
     tilt.ok = true;
+    // Direction the back camera points, from alpha/beta/gamma. Only its
+    // CHANGES are used (Safari's compass is wrong for an upright phone), so a
+    // relative alpha is fine.
     let h = null;
-    if (typeof e.webkitCompassHeading === 'number') {
-      h = e.webkitCompassHeading; // iPhone: true compass heading
-    } else if ((e.absolute || e.type === 'deviceorientationabsolute') && e.alpha != null) {
+    if (e.alpha != null) {
       // Direction of the back camera (-z) from alpha/beta/gamma.
       const A = rad(e.alpha), B = rad(e.beta), G = rad(e.gamma || 0);
       const vx = -(Math.cos(A) * Math.sin(G) + Math.sin(A) * Math.sin(B) * Math.cos(G));
       const vy = -(Math.sin(A) * Math.sin(G) - Math.cos(A) * Math.sin(B) * Math.cos(G));
       if (vx * vx + vy * vy > 1e-3) h = (deg(Math.atan2(vx, vy)) + 360) % 360;
     }
-    if (h != null) {
-      camHeading = camHeading == null ? h : (camHeading + angDiff(camHeading, h) * 0.2 + 360) % 360;
+    if (h != null && e.type === 'deviceorientation') {
+      camHeading = camHeading == null ? h : (camHeading + angDiff(camHeading, h) * 0.35 + 360) % 360;
     }
   }
   async function openAr() {
@@ -727,7 +729,7 @@
     }
     $('cYaw').value = cal.yaw; $('cFov').value = cal.fov; $('cH').value = cal.h; $('cStart').value = cal.start;
     $('ar').hidden = false;
-    vis.lat = 0;
+    vis.lat = 0; vis.yaw = 0; headOffset = null; camHeading = null;
     arOn = true;
     requestAnimationFrame(arFrame);
   }
@@ -887,7 +889,7 @@
       const ang = Math.atan2(gb[0] - ga[0], gb[1] - ga[1]);
       let err = deg(P.roadHd - ang - P.psiRaw);
       err = ((err + 540) % 360) - 180;
-      if (Math.abs(err) < 60) vis.yaw += (err - vis.yaw) * 0.12;
+      if (Math.abs(err) < 25) vis.yaw = Math.max(-12, Math.min(12, vis.yaw + (err - vis.yaw) * 0.05));
     }
   }
 
@@ -910,7 +912,15 @@
     const a2 = local(pointAlong(n, along + 12));
     // Camera direction: compass when available (world-locked), otherwise the road.
     const roadHd = Math.atan2(a2[0], a2[1]);
-    const psiRaw = (camHeading != null ? rad(camHeading) : roadHd) + rad(cal.yaw);
+    // Phone turning → path moves at once (motion sensor); over ~1.5 s it
+    // settles on the road direction (phone in a holder faces the road).
+    let hd = deg(roadHd);
+    if (camHeading != null) {
+      const diff = angDiff(deg(roadHd), camHeading); // phone vs road
+      headOffset = headOffset == null ? diff : headOffset + angDiff(headOffset, diff) * 0.012;
+      hd = camHeading - headOffset;
+    }
+    const psiRaw = rad(hd) + rad(cal.yaw);
     const psi = psiRaw + rad(vis.yaw);
     // Portrait phone in a stand: beta 90 = upright; less = looking down.
     const elev = rad((tilt.ok ? tilt.beta : 90) - 90);
