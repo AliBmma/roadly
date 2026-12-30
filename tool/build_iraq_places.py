@@ -6,6 +6,10 @@ Sources (all open licences, credited in the app):
   - Overture Maps places (CDLA-Permissive-2.0)
   - GeoNames IQ dump (CC BY 4.0)
   - Wikidata (CC0): extra names and how well known a place is
+  - OCHA / HDX common operational datasets (Iraqi statistics office): official
+    governorate, district (قضاء) and sub-district (ناحية) names and outlines,
+    and settlement lists when published
+  - OurAirports (public domain): airports with codes
 
 What makes it better than a plain dump:
   - places from several sources are merged into one entry, with all their
@@ -522,9 +526,174 @@ def wikidata():
     return out
 
 
+# ============================================================ OCHA / HDX (Iraqi statistics office data)
+
+def hdx_package(pid):
+    raw = fetch(f"https://data.humdata.org/api/3/action/package_show?id={pid}", timeout=120)
+    try:
+        return json.loads(raw)["result"] if raw else None
+    except (ValueError, KeyError):
+        return None
+
+
+def hdx_search(q, rows=20):
+    raw = fetch("https://data.humdata.org/api/3/action/package_search?" +
+                urllib.parse.urlencode({"q": q, "rows": rows}), timeout=120)
+    try:
+        return json.loads(raw)["result"]["results"] if raw else []
+    except (ValueError, KeyError):
+        return []
+
+
+def hdx_admin():
+    """Official governorate (ADM1), district / قضاء (ADM2) and sub-district /
+    ناحية (ADM3) outlines with Arabic and English names, from the Iraq common
+    operational dataset on HDX (OCHA, source: Iraqi statistics office)."""
+    try:
+        import shapefile  # noqa: PLC0415  (pyshp)
+        from shapely.geometry import shape  # noqa: PLC0415
+    except ImportError:
+        print("HDX: pyshp missing", file=sys.stderr)
+        return {}
+    pkg = hdx_package("cod-ab-irq")
+    if not pkg:
+        print("HDX admin: dataset not found", file=sys.stderr)
+        return {}
+    url = None
+    for r in pkg.get("resources", []):
+        n = (r.get("name", "") + " " + r.get("url", "")).lower()
+        if "shp" in n and n.split("?")[0].endswith(".zip") or ("shp" in n and r.get("format", "").lower() in ("shp", "zipped shapefile", "zip")):
+            url = r.get("url")
+            break
+    if not url:
+        print("HDX admin: no shapefile resource", file=sys.stderr)
+        return {}
+    raw = fetch(url, timeout=600)
+    if not raw:
+        return {}
+    z = zipfile.ZipFile(io.BytesIO(raw))
+    names = z.namelist()
+    out = {}
+    for level in ("1", "2", "3"):
+        shp = next((n for n in names if re.search(rf"adm{level}[^/]*\.shp$", n, re.I)), None)
+        if not shp:
+            continue
+        base = shp[:-4]
+        try:
+            rd = shapefile.Reader(shp=io.BytesIO(z.read(base + ".shp")), dbf=io.BytesIO(z.read(base + ".dbf")),
+                                  encoding="utf-8")
+        except Exception as e:  # noqa: BLE001
+            print(f"HDX admin {level} failed: {e}", file=sys.stderr)
+            continue
+        fields = [f[0] for f in rd.fields[1:]]
+        rows = []
+        for sr in rd.iterShapeRecords():
+            rec = dict(zip(fields, sr.record))
+            def g(*keys):
+                for k in keys:
+                    for f in fields:
+                        if f.upper() == k:
+                            v = str(rec.get(f) or "").strip()
+                            if v:
+                                return v
+                return ""
+            try:
+                geom = shape(sr.shape.__geo_interface__)
+            except Exception:  # noqa: BLE001
+                continue
+            rows.append({"ar": g(f"ADM{level}_AR"), "en": g(f"ADM{level}_EN"),
+                         "adm1_ar": g("ADM1_AR"), "adm1_en": g("ADM1_EN"),
+                         "adm2_ar": g("ADM2_AR"), "adm2_en": g("ADM2_EN"), "geom": geom})
+        out[level] = rows
+        print(f"HDX admin level {level}: {len(rows)} areas")
+    return out
+
+
+def hdx_settlements():
+    """Villages and towns with Arabic names (OCHA / Iraqi statistics), if HDX has them."""
+    out = []
+    for pkg in hdx_search("iraq settlements populated places", rows=15):
+        title = (pkg.get("title") or "").lower()
+        if "iraq" not in title or not any(w in title for w in ("settlement", "populated", "village", "place")):
+            continue
+        for r in pkg.get("resources", []):
+            fmt = (r.get("format") or "").lower()
+            if fmt not in ("csv",):
+                continue
+            raw = fetch(r.get("url"), timeout=300)
+            if not raw:
+                continue
+            try:
+                text = raw.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                continue
+            rows = list(csv.DictReader(io.StringIO(text)))
+            if not rows:
+                continue
+            cols = list(rows[0].keys())
+            low = {c: c.lower() for c in cols}
+            lat_c = next((c for c in cols if low[c] in ("lat", "latitude", "y", "lat_y") or low[c].startswith("lat")), None)
+            lng_c = next((c for c in cols if low[c] in ("lon", "long", "longitude", "x", "lon_x") or low[c].startswith(("lon", "long"))), None)
+            ar_c = next((c for c in cols if low[c].endswith(("_ar", "arabic")) or "name_ar" in low[c]), None)
+            en_c = next((c for c in cols if low[c].endswith("_en") or low[c] in ("name", "name_en", "english")), None)
+            if not (lat_c and lng_c and (ar_c or en_c)):
+                continue
+            n = 0
+            for row in rows:
+                if row.get(lat_c, "").startswith("#"):
+                    continue  # HXL tag row
+                try:
+                    la, lo = float(row[lat_c]), float(row[lng_c])
+                except (TypeError, ValueError):
+                    continue
+                if not (S <= la <= N and W <= lo <= E):
+                    continue
+                ar = (row.get(ar_c) or "").strip() if ar_c else ""
+                en = (row.get(en_c) or "").strip() if en_c else ""
+                if not ar and not en:
+                    continue
+                out.append({"ar": ar, "en": en, "alt": [], "lat": la, "lng": lo, "kind": "place=village",
+                            "wd": "", "pop": 0, "src": {"hdx"}})
+                n += 1
+            print(f"HDX settlements '{pkg.get('title')}' / {r.get('name')}: {n}")
+            if n:
+                return out
+    print(f"HDX settlements: {len(out)}")
+    return out
+
+
+# ============================================================ OurAirports
+
+def ourairports():
+    raw = fetch("https://davidmegginson.github.io/ourairports-data/airports.csv", timeout=180)
+    if not raw:
+        return []
+    out = []
+    for r in csv.DictReader(io.StringIO(raw.decode("utf-8"))):
+        if r.get("iso_country") != "IQ" or r.get("type") == "closed":
+            continue
+        kind = "aeroway=helipad" if r.get("type") == "heliport" else "aeroway=aerodrome"
+        name = r.get("name", "")
+        alts = [v for v in (r.get("iata_code"), r.get("icao_code") or r.get("gps_code"), r.get("municipality"))
+                if v]
+        ar = ""
+        for k in (r.get("keywords") or "").split(","):
+            k = k.strip()
+            if ARABIC.search(k) and not ar:
+                ar = k
+            elif k:
+                alts.append(k)
+        pop = {"large_airport": 3_000_000, "medium_airport": 500_000}.get(r.get("type"), 0)
+        out.append({"ar": ar, "en": name, "alt": alts, "lat": float(r["latitude_deg"]),
+                    "lng": float(r["longitude_deg"]), "kind": kind, "wd": "", "pop": pop,
+                    "src": {"ourairports"}})
+    print(f"OurAirports: {len(out)}")
+    return out
+
+
 # ============================================================ merge
 
-PLACE_RANK = {"place=city": 60, "place=town": 40, "place=suburb": 25, "place=village": 18,
+PLACE_RANK = {"place=district": 30, "place=subdistrict": 20, "place=city": 60, "place=town": 40, "place=suburb": 25, "place=village": 18,
               "place=neighbourhood": 15, "place=quarter": 15, "place=hamlet": 8, "aeroway=aerodrome": 45,
               "amenity=university": 25, "amenity=hospital": 25, "shop=mall": 22, "highway=motorway": 20,
               "highway=trunk": 18, "highway=primary": 14, "highway=secondary": 8, "tourism=museum": 15,
@@ -611,16 +780,43 @@ def merge(groups, wd):
     return merged
 
 
-def assign_areas(places, govs):
+def admin_places(admin):
+    """Districts (قضاء) and sub-districts (ناحية) as searchable places."""
+    out = []
+    for level, kind in (("2", "place=district"), ("3", "place=subdistrict")):
+        for a in admin.get(level, []):
+            if not a["ar"] and not a["en"]:
+                continue
+            c = a["geom"].representative_point()
+            prefix = "قضاء " if level == "2" else "ناحية "
+            alts = [prefix + a["ar"]] if a["ar"] else []
+            out.append({"ar": a["ar"], "en": a["en"], "alt": alts, "lat": c.y, "lng": c.x, "kind": kind,
+                        "wd": "", "pop": 0, "src": {"hdx"}})
+    return out
+
+
+def assign_areas(places, govs, admin=None):
     from shapely.geometry import Point  # noqa: PLC0415
     from shapely.prepared import prep  # noqa: PLC0415
     from shapely.strtree import STRtree  # noqa: PLC0415
 
     gov_shapes = []
+    have = set()
     for g in govs:
         slug = gov_slug(g["ar"], g["en"])
-        if slug:
+        if slug and slug not in have:
             gov_shapes.append((slug, g["geom"], prep(g["geom"])))
+            have.add(slug)
+    # Official outlines from HDX fill any governorate OSM did not give.
+    for a in (admin or {}).get("1", []):
+        slug = gov_slug(a["ar"], a["en"])
+        if slug and slug not in have:
+            gov_shapes.append((slug, a["geom"], prep(a["geom"])))
+            have.add(slug)
+    # Sub-districts (ناحية) name places that no town or neighbourhood covers.
+    subs = [(a["ar"] or a["en"], a["geom"], prep(a["geom"])) for a in (admin or {}).get("3", [])]
+    sub_tree = STRtree([x[1] for x in subs]) if subs else None
+    simple = [(g[0], g[1].simplify(0.005)) for g in gov_shapes]
     tree = STRtree([g[1] for g in gov_shapes]) if gov_shapes else None
 
     # Settlements and neighbourhoods label everything around them.
@@ -656,7 +852,19 @@ def assign_areas(places, govs):
                     if g[2].contains(pt):
                         p["gov"], last = g[0], g
                         break
-        p["area"] = "" if p["kind"] in ("place=city", "place=town") else area_of(p["lat"], p["lng"])
+        if not p["gov"] and simple:
+            # Just outside an outline (border, river edge): the nearest governorate within ~5 km.
+            pt = Point(p["lng"], p["lat"])
+            d, slug = min((g[1].distance(pt), g[0]) for g in simple)
+            if d < 0.05:
+                p["gov"] = slug
+        p["area"] = "" if p["kind"] in ("place=city", "place=town", "place=district", "place=subdistrict") else area_of(p["lat"], p["lng"])
+        if not p["area"] and sub_tree is not None and not p["kind"].startswith("place="):
+            pt = Point(p["lng"], p["lat"])
+            for idx in sub_tree.query(pt):
+                if subs[int(idx)][2].contains(pt):
+                    p["area"] = subs[int(idx)][0]
+                    break
         if p["area"] in (p["ar"], p["en"]):
             p["area"] = ""
         if i % 200000 == 0:
@@ -678,9 +886,10 @@ NATIONAL_KINDS = {"place=city", "place=town", "place=village", "place=suburb", "
 
 def write(places, gov_shapes, out):
     out.mkdir(parents=True, exist_ok=True)
+    places = [p for p in places if p["gov"]]  # outside Iraq (neighbouring countries)
     by_gov = {}
     for p in places:
-        by_gov.setdefault(p["gov"] or "other", []).append(p)
+        by_gov.setdefault(p["gov"], []).append(p)
     meta = []
     for slug, items in sorted(by_gov.items()):
         items.sort(key=lambda p: -p["rank"])
@@ -697,7 +906,10 @@ def write(places, gov_shapes, out):
                      "bbox": [round(v, 3) for v in shape.bounds] if shape is not None else None,
                      "outline": outline})
         print(f"  {f.name}: {len(items)} places, {f.stat().st_size // 1024} KB")
-    national = [p for p in places if p["kind"] in NATIONAL_KINDS or p["rank"] >= 30]
+    # Shipped with the app and loaded first on the web, so kept small.
+    national = [p for p in places if p["kind"] in ("place=city", "place=town", "aeroway=aerodrome",
+                                                    "place=district", "place=subdistrict")
+                or (p["kind"] in NATIONAL_KINDS and p["rank"] >= 28) or p["rank"] >= 40]
     national.sort(key=lambda p: -p["rank"])
     (out / "national.json").write_text(json.dumps([row(p) for p in national], ensure_ascii=False,
                                                   separators=(",", ":")))
@@ -738,10 +950,11 @@ def main():
         osm, govs = read_overpass()
     if len(osm) < 1000:
         sys.exit("Too few OpenStreetMap places, not publishing")
-    extra = [] if a.no_download else [overture(), geonames()]
+    admin = {} if a.no_download else hdx_admin()
+    extra = [] if a.no_download else [ourairports(), admin_places(admin), overture(), geonames(), hdx_settlements()]
     wd = {} if a.no_download else wikidata()
     places = merge([osm] + extra, wd)
-    gov_shapes = assign_areas(places, govs)
+    gov_shapes = assign_areas(places, govs, admin)
     write(places, gov_shapes, pathlib.Path(a.out))
     print("Done")
 
