@@ -40,6 +40,13 @@ button { font: inherit; cursor: pointer; border: 0; }
 .res:hover { background: #F4F8F7; }
 .res .n { font-weight: 700; }
 .res .a { color: #778; font-size: 13px; }
+#cats { display: flex; gap: 8px; margin-top: 8px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+#cats::-webkit-scrollbar { display: none; }
+.cat { background: #fff; border-radius: 20px; padding: 7px 13px; font-weight: 700; white-space: nowrap; font-size: 14px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, .16); display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.cat.on { background: var(--brand); color: #fff; }
+.res .ico { font-size: 20px; width: 26px; text-align: center; }
+.res .d { margin-inline-start: auto; color: #556; font-size: 13px; font-weight: 700; white-space: nowrap; align-self: center; }
 #favs { display: flex; gap: 8px; margin-top: 8px; overflow-x: auto; }
 .chip { background: #fff; border-radius: 20px; padding: 8px 14px; font-weight: 700; white-space: nowrap;
   box-shadow: 0 2px 10px rgba(0, 0, 0, .18); }

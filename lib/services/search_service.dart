@@ -93,8 +93,19 @@ class SearchService {
     }
   }
 
-  Future<List<Place>> _local(String q, LatLng center) async {
-    final hits = await LocalPlaces.search(q, near: center, limit: 25);
+  /// Nearest places of a category (restaurants, cafés, malls…).
+  Future<List<Place>> category(String id, {LatLng? near}) async {
+    final center = (near != null && _inIraq(near))
+        ? near
+        : const LatLng(AppConfig.defaultLat, AppConfig.defaultLng);
+    if (near != null) await LocalPlaces.ensureAround(near);
+    return _toPlaces(await LocalPlaces.nearestOf(id, center));
+  }
+
+  Future<List<Place>> _local(String q, LatLng center) async =>
+      _toPlaces(await LocalPlaces.search(q, near: center, limit: 25));
+
+  List<Place> _toPlaces(List<LocalPlace> hits) {
     return [
       for (final h in hits)
         Place(

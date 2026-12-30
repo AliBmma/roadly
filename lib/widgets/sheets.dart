@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../models/report.dart';
 import '../services/search_service.dart';
 import '../services/favorites.dart';
+import '../utils/categories.dart';
 import '../utils/format.dart';
 import '../utils/geo.dart';
 import '../l10n.dart';
@@ -14,8 +15,9 @@ class SearchPage extends StatefulWidget {
   final SearchService search;
   final LatLng? near;
   final List<Place> recent;
+  final String? initialCategory; // open straight on a category (restaurants…)
   const SearchPage(
-      {super.key, required this.search, this.near, this.recent = const []});
+      {super.key, required this.search, this.near, this.recent = const [], this.initialCategory});
 
   @override
   State<SearchPage> createState() => _SearchPageState();
@@ -27,8 +29,76 @@ class _SearchPageState extends State<SearchPage> {
   List<Place> _results = [];
   bool _loading = false;
   String? _error;
+  String? _category; // selected category button, if any
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initialCategory != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _showCategory(widget.initialCategory!));
+    }
+  }
+
+  /// Lists the nearest places of a category, closest first.
+  Future<void> _showCategory(String id) async {
+    if (_category == id) {
+      setState(() {
+        _category = null;
+        _results = [];
+        _error = null;
+      });
+      return;
+    }
+    _debounce?.cancel();
+    _controller.clear();
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _category = id;
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final r = await widget.search.category(id, near: widget.near);
+      if (!mounted || _category != id) return;
+      final c = categoryById(id);
+      setState(() {
+        _results = r;
+        _error = r.isEmpty
+            ? tr('لا توجد ${c?.nameAr ?? ''} قريبة. نزّل أماكن محافظتك من الإعدادات',
+                'No ${c?.nameEn.toLowerCase() ?? 'places'} nearby. Download your governorate in Settings')
+            : null;
+      });
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Widget _categoryBar() {
+    return SizedBox(
+      height: 52,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        children: [
+          for (final c in placeCategories)
+            Padding(
+              padding: const EdgeInsetsDirectional.only(end: 8),
+              child: ChoiceChip(
+                selected: _category == c.id,
+                showCheckmark: false,
+                avatar: Text(c.emoji, style: const TextStyle(fontSize: 16)),
+                label: Text(L10n.ar ? c.nameAr : c.nameEn,
+                    style: const TextStyle(fontWeight: FontWeight.w700)),
+                onSelected: (_) => _showCategory(c.id),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 
   void _onChanged(String q) {
+    if (_category != null) setState(() => _category = null);
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 350), () => _run(q));
   }
@@ -65,7 +135,8 @@ class _SearchPageState extends State<SearchPage> {
 
   @override
   Widget build(BuildContext context) {
-    final showRecent = _controller.text.trim().isEmpty;
+    final cat = _category == null ? null : categoryById(_category!);
+    final showRecent = _controller.text.trim().isEmpty && cat == null;
     final favs = showRecent ? Favorites.items : const <Place>[];
     final items = showRecent
         ? [...favs, ...widget.recent.where((r) => !Favorites.contains(r))]
@@ -104,15 +175,22 @@ class _SearchPageState extends State<SearchPage> {
               )
             : null,
       ),
-      body: _error != null && !showRecent
-          ? Center(child: Text(_error!))
+      body: Column(children: [
+        _categoryBar(),
+        const Divider(height: 1),
+        Expanded(child: _error != null && !showRecent
+          ? Center(child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text(_error!, textAlign: TextAlign.center)))
           : ListView.separated(
               itemCount: items.length,
               separatorBuilder: (_, __) => const Divider(height: 1),
               itemBuilder: (context, i) {
                 final p = items[i];
                 return ListTile(
-                  leading: Icon(p.source == 'favorite'
+                  leading: cat != null
+                      ? Text(cat.emoji, style: const TextStyle(fontSize: 24))
+                      : Icon(p.source == 'favorite'
                       ? Icons.star
                       : showRecent
                       ? Icons.history
@@ -128,7 +206,8 @@ class _SearchPageState extends State<SearchPage> {
                   onTap: () => Navigator.of(context).pop(p),
                 );
               },
-            ),
+            )),
+      ]),
       ),
     );
   }

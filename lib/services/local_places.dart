@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
 import '../utils/arabic.dart';
+import '../utils/categories.dart';
 import '../utils/geo.dart';
 
 class LocalPlace {
@@ -22,9 +23,10 @@ class LocalPlace {
   final int wordCount; // words in the shown name
   final String gov; // governorate slug, e.g. baghdad
   final int rank; // 0..99, how well known the place is
+  final String category; // restaurant, cafe, mall… ('' when none)
   const LocalPlace(this.nameAr, this.nameEn, this.location, this.kind,
       this.area, this.nameTokens, this.extraTokens, this.latinTokens, this.wordCount,
-      [this.gov = '', this.rank = 0]);
+      [this.gov = '', this.rank = 0, this.category = '']);
 
   String get displayName => nameAr.isNotEmpty ? nameAr : nameEn;
 }
@@ -82,6 +84,7 @@ List<LocalPlace> _parse(String raw) {
       math.max(1, _tokens(normalizeSearch(ar.isNotEmpty ? ar : en)).length),
       at(7),
       r.length > 8 && r[8] is num ? (r[8] as num).toInt() : 0,
+      categoryOf(kind),
     ));
   }
   return out;
@@ -317,6 +320,27 @@ class LocalPlaces {
       ..clear()
       ..addAll(_all.map((p) =>
           '${p.nameAr}|${p.nameEn}|${p.location.lat.toStringAsFixed(3)}|${p.location.lng.toStringAsFixed(3)}'));
+  }
+
+  /// Nearest places of one category (restaurants, cafés…), closest first.
+  static Future<List<LocalPlace>> nearestOf(String category, LatLng near, {int limit = 40}) async {
+    await load();
+    final hits = <MapEntry<double, LocalPlace>>[];
+    for (final p in _all) {
+      if (p.category == category) hits.add(MapEntry(haversine(near, p.location), p));
+    }
+    hits.sort((a, b) => a.key.compareTo(b.key));
+    final out = <LocalPlace>[];
+    for (final h in hits) {
+      final n = normalizeSearch(h.value.displayName);
+      // The same place from two sources a few metres apart counts once.
+      if (out.any((o) => normalizeSearch(o.displayName) == n && haversine(o.location, h.value.location) < 300)) {
+        continue;
+      }
+      out.add(h.value);
+      if (out.length >= limit) break;
+    }
+    return out;
   }
 
   static Future<List<LocalPlace>> search(String query,

@@ -171,6 +171,7 @@
   map.on('click', (e) => {
     if (mode !== 'browse' || Date.now() - poiTapAt < 400) return;
     if (map.getLayer('alts') && map.queryRenderedFeatures(e.point, { layers: ['alts'] }).length) return;
+    if (map.getLayer('cat-pins-dot') && map.queryRenderedFeatures(e.point, { layers: ['cat-pins-dot'] }).length) return;
     $('results').hidden = true;
     pickPlace(e.lngLat);
   });
@@ -242,6 +243,7 @@
     applyLang();
     try { map.setLanguage(lang); } catch (_) {}
     renderFavs();
+    renderCats();
   }
 
   // ------------------------------------------------------------------ search
@@ -363,7 +365,7 @@
       const lt = [];
       for (const t of n) { if (AR_EN[t]) english += ' ' + AR_EN[t]; if (!isLatin(t)) { const k = arSkel(t); if (k.length >= 2) lt.push(k); } }
       const extra = toks(norm(`${label} ${KIND_SYN[v] || ''} ${o.kind.replace(/[=_]/g, ' ')} ${o.area} ${GOV_AR[o.gov] || ''}${english}`));
-      const e = { ...o, n, extra, lt, wc: toks(norm(`${o.ar || o.en}`)).length || 1 };
+      const e = { ...o, n, extra, lt, wc: toks(norm(`${o.ar || o.en}`)).length || 1, cat: categoryOf(o.kind) };
       places.push(e);
       for (const t of n) if (!vocabSet.has(t)) { vocabSet.add(t); vocab.push(t); vocabLoose.push(t.replace(/[ظذثصطقگچعء]/g, (c) => LOOSE[c])); }
       for (const t of extra) if (!vocabSet.has(t)) { vocabSet.add(t); vocab.push(t); vocabLoose.push(t.replace(/[ظذثصطقگچعء]/g, (c) => LOOSE[c])); }
@@ -406,6 +408,128 @@
     loadGov(pos ? govAt(pos.lng, pos.lat) || 'baghdad' : 'baghdad');
     return getJSON('places/national.json').then(addPlaces);
   }).catch(() => getJSON('places.json').then((d) => addPlaces(Array.isArray(d) ? d : d.places || [])).catch(() => {}));
+
+  // ------------------------------------------------------------------ categories
+  // Place types shown as buttons under the search box.
+  const CATS = [
+    { id: 'restaurant', ar: 'مطاعم', en: 'Restaurants', icon: '🍽️', kinds: ['amenity=restaurant', 'amenity=fast_food', 'amenity=food_court'], words: ['restaurant', 'fast_food', 'burger', 'pizza', 'shawarma', 'kebab', 'grill', 'eatery', 'food_court', 'diner'] },
+    { id: 'cafe', ar: 'كوفي', en: 'Coffee', icon: '☕', kinds: ['amenity=cafe'], words: ['cafe', 'coffee', 'tea'] },
+    { id: 'sweets', ar: 'حلويات ومخابز', en: 'Sweets & bakeries', icon: '🍰', kinds: ['shop=bakery', 'shop=pastry', 'shop=confectionery', 'amenity=ice_cream', 'shop=ice_cream'], words: ['bakery', 'dessert', 'pastry', 'ice_cream', 'sweet', 'juice'] },
+    { id: 'mall', ar: 'مولات', en: 'Malls', icon: '🛍️', kinds: ['shop=mall', 'shop=department_store'], words: ['shopping_center', 'mall', 'department_store'] },
+    { id: 'market', ar: 'أسواق', en: 'Groceries', icon: '🛒', kinds: ['shop=supermarket', 'shop=convenience', 'amenity=marketplace', 'shop=greengrocer', 'shop=butcher'], words: ['supermarket', 'grocery', 'convenience', 'market', 'butcher'] },
+    { id: 'fuel', ar: 'محطات وقود', en: 'Fuel', icon: '⛽', kinds: ['amenity=fuel', 'amenity=charging_station'], words: ['gas_station', 'fuel', 'ev_charging'] },
+    { id: 'hospital', ar: 'مستشفيات', en: 'Hospitals', icon: '🏥', kinds: ['amenity=hospital', 'healthcare=hospital', 'building=hospital'], words: ['hospital'] },
+    { id: 'clinic', ar: 'عيادات', en: 'Clinics', icon: '🩺', kinds: ['amenity=clinic', 'amenity=doctors', 'amenity=dentist', 'healthcare=clinic', 'healthcare=doctor', 'healthcare=dentist'], words: ['clinic', 'doctor', 'dentist', 'medical', 'laboratory', 'health_care', 'diagnostic', 'surgery', 'outpatient', 'womens_care', 'physician'] },
+    { id: 'pharmacy', ar: 'صيدليات', en: 'Pharmacies', icon: '💊', kinds: ['amenity=pharmacy', 'healthcare=pharmacy', 'shop=chemist'], words: ['pharmacy', 'drugstore'] },
+    { id: 'hotel', ar: 'فنادق', en: 'Hotels', icon: '🏨', kinds: ['tourism=hotel', 'tourism=motel', 'tourism=guest_house', 'tourism=hostel', 'tourism=apartment'], words: ['hotel', 'motel', 'resort', 'hostel'] },
+    { id: 'bank', ar: 'مصارف وصرّافات', en: 'Banks & ATMs', icon: '🏦', kinds: ['amenity=bank', 'amenity=atm', 'amenity=bureau_de_change', 'amenity=money_transfer'], words: ['bank', 'atm', 'money_transfer', 'exchange', 'financial'] },
+    { id: 'mosque', ar: 'جوامع ودور عبادة', en: 'Mosques', icon: '🕌', kinds: ['amenity=place_of_worship'], words: ['mosque', 'worship', 'religious', 'church', 'shrine'] },
+    { id: 'park', ar: 'حدائق ومتنزهات', en: 'Parks', icon: '🌳', kinds: ['leisure=park', 'leisure=garden', 'leisure=playground', 'leisure=amusement_arcade', 'tourism=theme_park'], words: ['park', 'garden', 'playground', 'amusement'] },
+    { id: 'education', ar: 'مدارس وجامعات', en: 'Schools', icon: '🎓', kinds: ['amenity=school', 'amenity=university', 'amenity=college', 'amenity=kindergarten'], words: ['school', 'university', 'college', 'kindergarten', 'preschool', 'place_of_learning', 'education', 'library', 'institute'] },
+    { id: 'car', ar: 'خدمات السيارات', en: 'Car services', icon: '🔧', kinds: ['shop=car_repair', 'shop=tyres', 'amenity=car_wash', 'shop=car', 'shop=car_parts', 'craft=car_repair', 'amenity=car_rental'], words: ['auto_repair', 'auto_dealer', 'car_dealer', 'car_wash', 'car_rental', 'tire', 'automotive', 'auto_'] },
+    { id: 'parking', ar: 'مواقف', en: 'Parking', icon: '🅿️', kinds: ['amenity=parking'], words: ['parking'] },
+    { id: 'gym', ar: 'رياضة', en: 'Sports', icon: '🏋️', kinds: ['leisure=fitness_centre', 'leisure=sports_centre', 'leisure=stadium', 'leisure=pitch'], words: ['gym', 'fitness', 'stadium', 'sport'] },
+    { id: 'fashion', ar: 'ملابس', en: 'Clothes', icon: '👕', kinds: ['shop=clothes', 'shop=shoes', 'shop=jewelry', 'shop=bag', 'shop=boutique'], words: ['clothing', 'fashion', 'shoe', 'jewelry', 'boutique'] },
+    { id: 'phones', ar: 'موبايلات', en: 'Phones', icon: '📱', kinds: ['shop=mobile_phone', 'shop=electronics', 'shop=computer'], words: ['mobile_phone', 'electronics', 'computer'] },
+    { id: 'beauty', ar: 'حلاقة وتجميل', en: 'Beauty', icon: '💇', kinds: ['shop=hairdresser', 'shop=beauty', 'shop=cosmetics'], words: ['barber', 'hair', 'beauty', 'salon', 'cosmetic'] },
+    { id: 'home', ar: 'بناء وأثاث', en: 'Home & hardware', icon: '🛋️', kinds: ['shop=hardware', 'shop=furniture', 'shop=doityourself', 'shop=paint', 'shop=electrical', 'shop=houseware', 'shop=carpet'], words: ['hardware', 'furniture', 'home_improvement', 'building_supply', 'carpet', 'houseware'] },
+    { id: 'government', ar: 'دوائر حكومية', en: 'Government', icon: '🏛️', kinds: ['office=government', 'amenity=townhall', 'amenity=police', 'amenity=courthouse', 'amenity=fire_station', 'amenity=post_office'], words: ['government', 'police', 'court', 'post_office'] },
+  ];
+  const CAT_BY_KIND = new Map();
+  for (const c of CATS) for (const k of c.kinds) CAT_BY_KIND.set(k, c.id);
+  const CAT_BY_ID = new Map(CATS.map((c) => [c.id, c]));
+  // Longest words first, so "parking" is not taken for "park".
+  const CAT_WORDS = CATS.flatMap((c) => c.words.map((w) => [w, c.id])).sort((a, b) => b[0].length - a[0].length);
+  function categoryOf(kind) {
+    if (!kind) return '';
+    const hit = CAT_BY_KIND.get(kind);
+    if (hit) return hit;
+    if (kind.startsWith('overture=') || kind.startsWith('shop=') || kind.startsWith('amenity=')) {
+      const v = kind.split('=')[1] || '';
+      for (const [w, id] of CAT_WORDS) if (v.includes(w)) return id;
+    }
+    return '';
+  }
+  let activeCat = '';
+  function renderCats() {
+    const box = $('cats');
+    box.innerHTML = '';
+    for (const c of CATS) {
+      const el = document.createElement('div');
+      el.className = 'cat' + (c.id === activeCat ? ' on' : '');
+      el.innerHTML = `<span>${c.icon}</span><span></span>`;
+      el.lastChild.textContent = lang === 'ar' ? c.ar : c.en;
+      el.onclick = () => (activeCat === c.id ? clearCategory() : showCategory(c.id));
+      box.appendChild(el);
+    }
+  }
+  function clearCategory() {
+    activeCat = '';
+    renderCats();
+    $('results').hidden = true;
+    const src = map.getSource('cat-pins');
+    if (src) src.setData({ type: 'FeatureCollection', features: [] });
+  }
+  // Nearest places of one type, as a list and as pins on the map.
+  function showCategory(id) {
+    activeCat = id;
+    renderCats();
+    $('q').value = '';
+    const c = CAT_BY_ID.get(id);
+    const center = pos ? { lat: pos.lat, lng: pos.lng } : (() => { const m = map.getCenter(); return { lat: m.lat, lng: m.lng }; })();
+    const hits = [];
+    for (const p of places) {
+      if (p.cat !== id) continue;
+      hits.push([dist2(center, p), p]);
+    }
+    hits.sort((a, b) => a[0] - b[0]);
+    const list = [];
+    const seenNames = [];
+    for (const [d, p] of hits) {
+      const nm = norm(p.ar || p.en);
+      if (seenNames.some((s) => s[0] === nm && dist2(s[1], p) < 300)) continue;
+      seenNames.push([nm, p]);
+      list.push({
+        name: lang === 'ar' ? p.ar || p.en : p.en || p.ar,
+        addr: [...new Set([KIND_LABEL[p.kind.split('=').pop()] || '', p.area, GOV_AR[p.gov] || ''].filter(Boolean))].join(' · '),
+        lng: p.lng, lat: p.lat, icon: c.icon, dist: d,
+      });
+      if (list.length >= 40) break;
+    }
+    showResults(list, tr(`لا توجد ${c.ar} محمّلة قربك`, `No ${c.en.toLowerCase()} loaded near you`));
+    const fc = { type: 'FeatureCollection', features: list.map((r) => ({ type: 'Feature', properties: { name: r.name, icon: r.icon },
+      geometry: { type: 'Point', coordinates: [r.lng, r.lat] } })) };
+    if (!map.getSource('cat-pins')) {
+      map.addSource('cat-pins', { type: 'geojson', data: fc });
+      map.addLayer({ id: 'cat-pins-dot', type: 'circle', source: 'cat-pins', slot: 'top',
+        paint: { 'circle-radius': 13, 'circle-color': '#fff', 'circle-stroke-color': '#2F80ED', 'circle-stroke-width': 2, 'circle-emissive-strength': 1 } });
+      map.addLayer({ id: 'cat-pins-icon', type: 'symbol', source: 'cat-pins', slot: 'top',
+        layout: { 'text-field': ['get', 'icon'], 'text-size': 15, 'text-allow-overlap': true } });
+      map.addLayer({ id: 'cat-pins-name', type: 'symbol', source: 'cat-pins', slot: 'top',
+        layout: { 'text-field': ['get', 'name'], 'text-size': 12, 'text-offset': [0, 1.6], 'text-anchor': 'top', 'text-optional': true },
+        paint: { 'text-color': '#123', 'text-halo-color': '#fff', 'text-halo-width': 1.5, 'text-emissive-strength': 1 } });
+      if (!map._catClick) {
+        map._catClick = true;
+        map.on('click', 'cat-pins-dot', (e) => {
+          const f = e.features && e.features[0];
+          if (!f) return;
+          poiTapAt = Date.now(); // not also a "drop a pin here" tap
+          const [lng, lat] = f.geometry.coordinates;
+          $('results').hidden = true;
+          openPreview({ name: f.properties.name, addr: '', lng, lat });
+        });
+      }
+    } else {
+      map.getSource('cat-pins').setData(fc);
+    }
+    if (list.length) {
+      const b = new mapboxgl.LngLatBounds();
+      list.slice(0, 12).forEach((r) => b.extend([r.lng, r.lat]));
+      if (pos) b.extend([pos.lng, pos.lat]);
+      map.fitBounds(b, { padding: { top: 260, bottom: 80, left: 50, right: 50 }, maxZoom: 15, duration: 700 });
+    }
+  }
+  renderCats();
 
   function runSearch(words, near, limit, fuzzy, nearest) {
     const needed = words.length <= 1 ? 1 : Math.ceil(words.length * 0.6);
@@ -492,6 +616,7 @@
     const q = $('q').value.trim();
     clearTimeout($('q')._t);
     if (!q) { $('results').hidden = true; return; }
+    if (activeCat) { activeCat = ''; renderCats(); }
     $('q')._t = setTimeout(async () => {
       const seq = ++searchSeq;
       const remoteP = mapboxSearch(q); // ask Mapbox while the local index is searched
@@ -503,18 +628,21 @@
       showResults([...local, ...remote.filter((r) => !seen.has(r.lat.toFixed(4) + r.lng.toFixed(4)))].slice(0, 10));
     }, 250);
   });
-  function showResults(list) {
+  function showResults(list, empty) {
     const box = $('results');
     box.innerHTML = '';
     if (!list.length) {
-      box.innerHTML = `<div class="res"><span class="a">${tr('لا توجد نتائج', 'No results')}</span></div>`;
+      box.innerHTML = `<div class="res"><span class="a"></span></div>`;
+      box.querySelector('.a').textContent = empty || tr('لا توجد نتائج', 'No results');
     }
     for (const r of list) {
       const el = document.createElement('div');
       el.className = 'res';
-      el.innerHTML = '<span>📍</span><div><div class="n"></div><div class="a"></div></div>';
+      el.innerHTML = '<span class="ico"></span><div><div class="n"></div><div class="a"></div></div><span class="d"></span>';
+      el.querySelector('.ico').textContent = r.icon || '📍';
       el.querySelector('.n').textContent = r.name;
       el.querySelector('.a').textContent = r.addr;
+      el.querySelector('.d').textContent = r.dist != null ? fmtDist(r.dist) : '';
       el.onclick = () => { box.hidden = true; $('q').blur(); openPreview(r); };
       box.appendChild(el);
     }

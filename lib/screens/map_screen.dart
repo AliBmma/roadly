@@ -24,6 +24,7 @@ import '../services/navigation_engine.dart';
 import '../services/reports_service.dart';
 import '../services/search_service.dart';
 import '../services/voice_service.dart';
+import '../utils/categories.dart';
 import '../utils/format.dart';
 import '../utils/geo.dart' show LatLng, bearing, haversine, offsetPoint;
 import '../utils/marker_icons.dart';
@@ -1259,9 +1260,10 @@ class _MapScreenState extends State<MapScreen> {
   // ---------------------------------------------------------------------------
   // Search & route preview
 
-  Future<void> _openSearch() async {
+  Future<void> _openSearch([String? category]) async {
     final place = await Navigator.of(context).push<Place>(MaterialPageRoute(
-      builder: (_) => SearchPage(search: _search, near: _here, recent: _recent),
+      builder: (_) => SearchPage(
+          search: _search, near: _here, recent: _recent, initialCategory: category),
     ));
     if (place != null) await _previewRoutesTo(place);
   }
@@ -1715,6 +1717,7 @@ class _MapScreenState extends State<MapScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   if (_mode == _Mode.browse) _searchBar(),
+                  if (_mode == _Mode.browse) _categoriesRow(),
                   if (_mode == _Mode.browse && Favorites.items.isNotEmpty)
                     _favoritesRow(),
                   if (_mode == _Mode.preview) _previewHeader(),
@@ -1983,6 +1986,33 @@ class _MapScreenState extends State<MapScreen> {
     if (mounted) setState(() {});
   }
 
+
+  /// Restaurants, cafés, malls… under the search bar: opens the nearest ones.
+  Widget _categoriesRow() {
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: SizedBox(
+        height: 40,
+        child: ListView(
+          scrollDirection: Axis.horizontal,
+          children: [
+            for (final c in placeCategories)
+              Padding(
+                padding: const EdgeInsetsDirectional.only(end: 8),
+                child: ActionChip(
+                  elevation: 3,
+                  backgroundColor: Colors.white,
+                  avatar: Text(c.emoji, style: const TextStyle(fontSize: 15)),
+                  label: Text(L10n.ar ? c.nameAr : c.nameEn,
+                      style: const TextStyle(fontWeight: FontWeight.w700)),
+                  onPressed: () => _openSearch(c.id),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 
   Widget _favoritesRow() {
     return Padding(
