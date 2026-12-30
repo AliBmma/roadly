@@ -10,6 +10,8 @@ Sources (all open licences, credited in the app):
     governorate, district (قضاء) and sub-district (ناحية) names and outlines,
     and settlement lists when published
   - OurAirports (public domain): airports with codes
+  - Dahliz places, used with permission (tool/data/dahliz-places.csv.gz, made by
+    tool/import_dahliz_places.py; not open data)
 
 What makes it better than a plain dump:
   - places from several sources are merged into one entry, with all their
@@ -33,6 +35,7 @@ Usage: build_iraq_places.py [--pbf iraq.osm.pbf] [--out dist-places] [--no-downl
 """
 import argparse
 import csv
+import gzip
 import io
 import json
 import math
@@ -787,6 +790,25 @@ def ourairports():
     return out
 
 
+# ============================================================ Dahliz
+
+def dahliz():
+    """Places supplied from Dahliz, stored in the repository."""
+    f = ROOT / "tool/data/dahliz-places.csv.gz"
+    if not f.exists():
+        return []
+    out = []
+    with gzip.open(f, "rt", encoding="utf-8", newline="") as fh:
+        for r in csv.DictReader(fh):
+            name = r["name"]
+            is_ar = bool(ARABIC.search(name))
+            out.append({"ar": name if is_ar else "", "en": "" if is_ar else name, "alt": [],
+                        "lat": float(r["lat"]), "lng": float(r["lng"]), "kind": r["kind"],
+                        "wd": "", "pop": 0, "src": {r["source"]}})
+    print(f"Dahliz: {len(out)} places")
+    return out
+
+
 # ============================================================ merge
 
 PLACE_RANK = {"place=district": 30, "place=subdistrict": 20, "place=city": 60, "place=town": 40, "place=suburb": 25, "place=village": 18,
@@ -1049,6 +1071,7 @@ def main():
         sys.exit("Too few OpenStreetMap places, not publishing")
     admin = {} if a.no_download else hdx_admin()
     extra = [] if a.no_download else [ourairports(), admin_places(admin), overture(), geonames(), hdx_settlements()]
+    extra.append(dahliz())  # last, so open data keeps its own names and kinds
     wd = {} if a.no_download else wikidata()
     places = merge([osm] + extra, wd)
     gov_shapes = assign_areas(places, govs, admin)

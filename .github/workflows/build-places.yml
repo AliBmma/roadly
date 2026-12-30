@@ -7,8 +7,11 @@ on:
   schedule:
     - cron: "17 2 * * 5"
   push:
+    # Only main: this job replaces the place files the live apps download.
+    branches: [main, master]
     paths:
       - tool/build_iraq_places.py
+      - tool/data/**
       - .github/workflows/build-places.yml
 
 permissions:
@@ -60,5 +63,5 @@ jobs:
         run: |
           gh release view places >/dev/null 2>&1 || \
             gh release create places --title "Waddini places (Iraq)" \
-              --notes "All-Iraq place index built from OpenStreetMap, Overture Maps, GeoNames and Wikidata."
+              --notes "All-Iraq place index built from OpenStreetMap, Overture Maps, GeoNames and Wikidata, plus places from Dahliz."
           gh release upload places dist-places/* --clobber
