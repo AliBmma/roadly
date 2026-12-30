@@ -376,27 +376,26 @@ class _ArScreenState extends State<ArScreen>
     final yr0 = res.height * 0.88;
     if (res.edges.isNotEmpty) {
       _roadSeenAt = DateTime.now();
-      RoadEdge? best;
-      double bestLat = 0, bestDist = 1e9;
+      // Road edges on each side of the car: kerb/median on the left (road on
+      // its right) and on the right (road on its left). Keep the path between
+      // them, at least half a lane in from each.
+      double? leftEdge, rightEdge;
       for (final e in res.edges) {
         final x = pose.groundLateral(_toScreen(res, e.line.xAt(yr0), yr0));
-        if (x == null) continue;
-        final d = (x - _lateral).abs();
-        if (d < bestDist) {
-          bestDist = d;
-          best = e;
-          bestLat = x;
+        if (x == null || x.abs() > 25) continue;
+        if (!e.roadOnLeft && x < 0.5) {
+          if (leftEdge == null || x > leftEdge) leftEdge = x;
+        } else if (e.roadOnLeft && x > -0.5) {
+          if (rightEdge == null || x < rightEdge) rightEdge = x;
         }
       }
-      if (best != null) {
-        final wrongSide = best.roadOnLeft
-            ? _lateral > bestLat - 0.9
-            : _lateral < bestLat + 0.9;
-        if (wrongSide) {
-          final inside = best.roadOnLeft ? bestLat - 1.75 : bestLat + 1.75;
-          _lateral += (inside - _lateral) * 0.3;
-        }
+      var target = _lateral;
+      if (leftEdge != null && target < leftEdge + 1.75) target = leftEdge + 1.75;
+      if (rightEdge != null && target > rightEdge - 1.75) target = rightEdge - 1.75;
+      if (leftEdge != null && rightEdge != null && rightEdge - leftEdge < 4.5) {
+        target = (leftEdge + rightEdge) / 2; // narrow street: the middle
       }
+      _lateral += (target - _lateral) * 0.3;
       // The strongest edge runs along the road: its direction fixes the
       // compass (camera really points at road heading − edge angle).
       if (info.hasGeo) {
