@@ -634,57 +634,124 @@ def hdx_admin():
     return out
 
 
-def hdx_settlements():
-    """Villages and towns with Arabic names (OCHA / Iraqi statistics), if HDX has them."""
-    out = []
-    found = hdx_search("iraq settlements", rows=15) + hdx_search("iraq populated places", rows=15)
-    print("HDX settlement datasets:", [p.get("title") for p in found][:12])
-    for pkg in found:
-        title = (pkg.get("title") or "").lower()
-        if "iraq" not in title or not any(w in title for w in ("settlement", "populated", "village", "place")):
+def _names_from_record(rec):
+    """Arabic and Latin names from any attribute table (field names vary by dataset)."""
+    ar = en = ""
+    alts = []
+    keys = sorted(rec, key=lambda k: (0 if "name" in k.lower() else 1, k))
+    for k in keys:
+        kl = k.lower()
+        if not ("name" in kl or kl.endswith(("_ar", "_en", "arabic", "english")) or kl in ("ar", "en")):
             continue
+        if any(w in kl for w in ("adm", "gov", "dist", "prov", "pcode", "type", "source", "ref")):
+            continue
+        v = str(rec.get(k) or "").strip()
+        if not v or v.lower() in ("none", "null", "nan"):
+            continue
+        if ARABIC.search(v):
+            if not ar:
+                ar = v
+            elif v != ar:
+                alts.append(v)
+        elif v.isascii() and re.search("[A-Za-z]", v):
+            if not en:
+                en = v
+            elif v != en:
+                alts.append(v)
+    return ar, en, alts[:4]
+
+
+def hdx_settlements():
+    """Villages and towns with Arabic names (OCHA / Iraqi statistics) from HDX."""
+    try:
+        import shapefile  # noqa: PLC0415
+    except ImportError:
+        shapefile = None
+    found = hdx_search("iraq settlements", rows=15) + hdx_search("iraq populated places", rows=15)
+    out, seen_pk = [], set()
+    for pkg in found:
+        title = (pkg.get("title") or "")
+        tl = title.lower()
+        if pkg.get("id") in seen_pk or "iraq" not in tl or not any(
+                w in tl for w in ("settlement", "populated")) or any(w in tl for w in ("idp", "camp", "ghsl", "count")):
+            continue
+        seen_pk.add(pkg.get("id"))
+        print(f"HDX settlements: '{title}' resources:", [(r.get("name"), r.get("format")) for r in pkg.get("resources", [])])
+        got = []
         for r in pkg.get("resources", []):
             fmt = (r.get("format") or "").lower()
-            if fmt not in ("csv",):
+            name = (r.get("name") or r.get("url") or "").lower()
+            if fmt not in ("csv", "shp", "zipped shapefile", "geojson", "zip") and not name.endswith((".csv", ".zip", ".geojson")):
                 continue
-            raw = fetch(r.get("url"), timeout=300)
+            raw = fetch(r.get("url"), timeout=600)
             if not raw:
                 continue
+            recs = []  # (record dict, lat, lng)
             try:
-                text = raw.decode("utf-8-sig")
-            except UnicodeDecodeError:
+                if raw[:2] == b"PK":
+                    files = {}
+                    def collect(zb):
+                        z = zipfile.ZipFile(io.BytesIO(zb))
+                        for n in z.namelist():
+                            if n.lower().endswith(".zip"):
+                                collect(z.read(n))
+                            else:
+                                files[n] = z.read(n)
+                    collect(raw)
+                    for n, data in files.items():
+                        if n.lower().endswith(".shp") and shapefile:
+                            base = n[:-4]
+                            dbf = files.get(base + ".dbf") or files.get(base + ".DBF")
+                            if not dbf:
+                                continue
+                            rd = shapefile.Reader(shp=io.BytesIO(data), dbf=io.BytesIO(dbf), encoding="utf-8",
+                                                  encodingErrors="replace")
+                            flds = [f[0] for f in rd.fields[1:]]
+                            for sr in rd.iterShapeRecords():
+                                pts = sr.shape.points
+                                if sr.shape.shapeType in (1, 11, 21) and pts:
+                                    recs.append((dict(zip(flds, sr.record)), pts[0][1], pts[0][0]))
+                        elif n.lower().endswith(".geojson"):
+                            for f in json.loads(data).get("features", []):
+                                g = f.get("geometry") or {}
+                                if g.get("type") == "Point":
+                                    recs.append((f.get("properties") or {}, g["coordinates"][1], g["coordinates"][0]))
+                elif raw.lstrip()[:1] == b"{":
+                    for f in json.loads(raw).get("features", []):
+                        g = f.get("geometry") or {}
+                        if g.get("type") == "Point":
+                            recs.append((f.get("properties") or {}, g["coordinates"][1], g["coordinates"][0]))
+                else:
+                    rows = list(csv.DictReader(io.StringIO(raw.decode("utf-8-sig", "replace"))))
+                    if rows:
+                        cols = list(rows[0].keys())
+                        low = {c: c.lower() for c in cols}
+                        lat_c = next((c for c in cols if low[c] in ("lat", "latitude", "y") or low[c].startswith("lat")), None)
+                        lng_c = next((c for c in cols if low[c] in ("lon", "long", "longitude", "x") or low[c].startswith(("lon", "long"))), None)
+                        for row in rows:
+                            try:
+                                recs.append((row, float(row[lat_c]), float(row[lng_c])))
+                            except (TypeError, ValueError, KeyError):
+                                continue
+            except Exception as e:  # noqa: BLE001
+                print(f"  {r.get('name')} failed: {e}", file=sys.stderr)
                 continue
-            rows = list(csv.DictReader(io.StringIO(text)))
-            if not rows:
-                continue
-            cols = list(rows[0].keys())
-            low = {c: c.lower() for c in cols}
-            lat_c = next((c for c in cols if low[c] in ("lat", "latitude", "y", "lat_y") or low[c].startswith("lat")), None)
-            lng_c = next((c for c in cols if low[c] in ("lon", "long", "longitude", "x", "lon_x") or low[c].startswith(("lon", "long"))), None)
-            ar_c = next((c for c in cols if low[c].endswith(("_ar", "arabic")) or "name_ar" in low[c]), None)
-            en_c = next((c for c in cols if low[c].endswith("_en") or low[c] in ("name", "name_en", "english")), None)
-            if not (lat_c and lng_c and (ar_c or en_c)):
-                continue
-            n = 0
-            for row in rows:
-                if row.get(lat_c, "").startswith("#"):
-                    continue  # HXL tag row
-                try:
-                    la, lo = float(row[lat_c]), float(row[lng_c])
-                except (TypeError, ValueError):
-                    continue
+            for rec, la, lo in recs:
                 if not (S <= la <= N and W <= lo <= E):
                     continue
-                ar = (row.get(ar_c) or "").strip() if ar_c else ""
-                en = (row.get(en_c) or "").strip() if en_c else ""
+                ar, en, alts = _names_from_record(rec)
                 if not ar and not en:
                     continue
-                out.append({"ar": ar, "en": en, "alt": [], "lat": la, "lng": lo, "kind": "place=village",
+                got.append({"ar": ar, "en": en, "alt": alts, "lat": la, "lng": lo, "kind": "place=village",
                             "wd": "", "pop": 0, "src": {"hdx"}})
-                n += 1
-            print(f"HDX settlements '{pkg.get('title')}' / {r.get('name')}: {n}")
-            if n:
-                return out
+            if recs:
+                print(f"  {r.get('name')}: {len(recs)} records, fields {list(recs[0][0].keys())[:14]}, "
+                      f"e.g. {[(g['ar'], g['en']) for g in got[:3]]}")
+            if got:
+                break
+        out += got
+        if len(out) > 1000:
+            break
     print(f"HDX settlements: {len(out)}")
     return out
 
