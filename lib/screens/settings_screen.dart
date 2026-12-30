@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../l10n.dart';
 import '../settings.dart';
+import '../services/local_places.dart';
 import '../services/offline_maps.dart';
 
 /// Settings: language, map look, voice & alerts, route options.
@@ -144,6 +145,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
           _section(tr('بدون إنترنت', 'Offline')),
           _offlineTile(),
+          ListTile(
+            leading: const Icon(Icons.travel_explore),
+            title: Text(tr('أماكن العراق للبحث بدون إنترنت', 'Iraq places for offline search')),
+            subtitle: Text(tr('بغداد والمدن المهمة موجودة. نزّل باقي المحافظات من هنا',
+                'Baghdad and main cities are included. Download other governorates here')),
+            trailing: const Icon(Icons.chevron_left),
+            onTap: () => Navigator.of(context)
+                .push(MaterialPageRoute(builder: (_) => const PlacesDownloadsPage())),
+          ),
           _section(tr('شكل الخريطة', 'Map')),
           ListTile(
             leading: const Icon(Icons.brightness_6),
@@ -355,6 +365,125 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(height: 30),
         ],
       ),
+    );
+  }
+}
+
+
+/// Lists Iraq's governorates and downloads their places for offline search.
+class PlacesDownloadsPage extends StatefulWidget {
+  const PlacesDownloadsPage({super.key});
+
+  @override
+  State<PlacesDownloadsPage> createState() => _PlacesDownloadsPageState();
+}
+
+class _PlacesDownloadsPageState extends State<PlacesDownloadsPage> {
+  final _have = <String>{};
+  final _progress = <String, double>{};
+  bool _all = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _refresh();
+  }
+
+  Future<void> _refresh() async {
+    await LocalPlaces.load();
+    final have = <String>{};
+    for (final g in LocalPlaces.governorates) {
+      if (await LocalPlaces.isDownloaded(g.slug)) have.add(g.slug);
+    }
+    if (mounted) {
+      setState(() => _have
+        ..clear()
+        ..addAll(have));
+    }
+  }
+
+  Future<void> _get(String slug) async {
+    setState(() => _progress[slug] = 0);
+    final ok = await LocalPlaces.download(slug,
+        onProgress: (p) {
+      if (mounted) setState(() => _progress[slug] = p);
+    });
+    if (!mounted) return;
+    setState(() {
+      _progress.remove(slug);
+      if (ok) _have.add(slug);
+    });
+    if (!ok) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(tr('تعذّر التنزيل، تأكد من الإنترنت وحاول مجدداً',
+              'Download failed, check the internet and try again'))));
+    }
+  }
+
+  Future<void> _getAll() async {
+    setState(() => _all = true);
+    for (final g in LocalPlaces.governorates) {
+      if (!_have.contains(g.slug) && g.slug != 'other') await _get(g.slug);
+    }
+    if (mounted) setState(() => _all = false);
+  }
+
+  String _size(int b) => b >= 1048576
+      ? '${(b / 1048576).toStringAsFixed(1)} MB'
+      : '${(b / 1024).toStringAsFixed(0)} KB';
+
+  @override
+  Widget build(BuildContext context) {
+    final govs = LocalPlaces.governorates.where((g) => g.slug != 'other').toList()
+      ..sort((a, b) => b.count.compareTo(a.count));
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(tr('أماكن العراق', 'Iraq places')),
+        actions: [
+          TextButton(
+            onPressed: _all ? null : _getAll,
+            child: Text(tr('تنزيل الكل', 'Download all')),
+          ),
+        ],
+      ),
+      body: govs.isEmpty
+          ? Center(child: Text(tr('القائمة غير متوفرة في هذه النسخة', 'List not available in this version')))
+          : ListView(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Text(tr(
+                      'البيانات من مصادر مفتوحة: OpenStreetMap و Overture Maps و GeoNames و Wikidata. '
+                          'المحافظة التي تكون فيها تُنزَّل تلقائياً.',
+                      'Data from open sources: OpenStreetMap, Overture Maps, GeoNames and Wikidata. '
+                          'The governorate you are in downloads automatically.')),
+                ),
+                for (final g in govs)
+                  ListTile(
+                    leading: Icon(_have.contains(g.slug) ? Icons.offline_pin : Icons.location_city),
+                    title: Text(L10n.ar ? g.nameAr : g.nameEn),
+                    subtitle: _progress.containsKey(g.slug)
+                        ? LinearProgressIndicator(value: _progress[g.slug])
+                        : Text(tr('${g.count} مكان · ${_size(g.bytes)}', '${g.count} places · ${_size(g.bytes)}')),
+                    trailing: _progress.containsKey(g.slug)
+                        ? null
+                        : g.slug == 'baghdad'
+                            ? Text(tr('مضمّنة', 'Included'))
+                            : _have.contains(g.slug)
+                                ? IconButton(
+                                    icon: const Icon(Icons.delete_outline),
+                                    tooltip: tr('حذف', 'Delete'),
+                                    onPressed: () async {
+                                      await LocalPlaces.remove(g.slug);
+                                      setState(() => _have.remove(g.slug));
+                                    })
+                                : IconButton(
+                                    icon: const Icon(Icons.download),
+                                    tooltip: tr('تنزيل', 'Download'),
+                                    onPressed: () => _get(g.slug)),
+                  ),
+              ],
+            ),
     );
   }
 }

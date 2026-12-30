@@ -116,7 +116,7 @@ class _MapScreenState extends State<MapScreen> {
     CarBridge.init();
     _voice.muted = !AppSettings.voice;
     AppSettings.changes.addListener(_onSettingsChanged);
-    LocalPlaces.load(); // offline Baghdad places, loaded in the background
+    LocalPlaces.load(); // offline places of Iraq, loaded in the background
     _reports.addListener(_drawReports);
     _reports.start();
     _startLocation();
@@ -228,6 +228,8 @@ class _MapScreenState extends State<MapScreen> {
     if (!_loadedReports) {
       _loadedReports = true;
       _reports.loadAround(here);
+      // Outside Baghdad: fetch this governorate's places once, for offline search.
+      LocalPlaces.ensureAround(here);
     }
     if (first && _mode == _Mode.browse) {
       _recenter(); // start by following the driver

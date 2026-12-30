@@ -1,8 +1,11 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show rootBundle;
+import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
 
 import '../utils/arabic.dart';
 import '../utils/geo.dart';
@@ -17,8 +20,11 @@ class LocalPlace {
   final List<String> extraTokens; // type words + area
   final List<String> latinTokens; // Arabic names in Latin letters (khld)
   final int wordCount; // words in the shown name
+  final String gov; // governorate slug, e.g. baghdad
+  final int rank; // 0..99, how well known the place is
   const LocalPlace(this.nameAr, this.nameEn, this.location, this.kind,
-      this.area, this.nameTokens, this.extraTokens, this.latinTokens, this.wordCount);
+      this.area, this.nameTokens, this.extraTokens, this.latinTokens, this.wordCount,
+      [this.gov = '', this.rank = 0]);
 
   String get displayName => nameAr.isNotEmpty ? nameAr : nameEn;
 }
@@ -61,8 +67,9 @@ List<LocalPlace> _parse(String raw) {
         if (sk.length >= 2) latin.add(sk);
       }
     }
+    final govAr = governorateNamesAr[at(7)] ?? '';
     final extra = normalizeSearch(
-        '${kindLabelAr(kind)} ${kindSynonymsAr(kind)} ${kind.replaceAll(RegExp('[=_]'), ' ')} $area$english');
+        '${kindLabelAr(kind)} ${kindSynonymsAr(kind)} ${kind.replaceAll(RegExp('[=_]'), ' ')} $area $govAr$english');
     out.add(LocalPlace(
       ar,
       en,
@@ -73,6 +80,8 @@ List<LocalPlace> _parse(String raw) {
       _tokens(extra),
       latin.toList(),
       math.max(1, _tokens(normalizeSearch(ar.isNotEmpty ? ar : en)).length),
+      at(7),
+      r.length > 8 && r[8] is num ? (r[8] as num).toInt() : 0,
     ));
   }
   return out;
@@ -122,26 +131,192 @@ double _wordScore(String w, List<String> tokens, {required bool fuzzy}) {
   return best;
 }
 
-/// Offline index of Baghdad places and streets from OpenStreetMap,
-/// bundled into the app at build time (assets/places/baghdad.json).
+/// Arabic names of Iraq's governorates, by the slug used in the place files.
+const governorateNamesAr = {
+  'baghdad': 'بغداد', 'basra': 'البصرة', 'nineveh': 'نينوى', 'erbil': 'أربيل',
+  'sulaymaniyah': 'السليمانية', 'duhok': 'دهوك', 'kirkuk': 'كركوك', 'anbar': 'الأنبار',
+  'babil': 'بابل', 'karbala': 'كربلاء', 'najaf': 'النجف', 'diyala': 'ديالى',
+  'saladin': 'صلاح الدين', 'wasit': 'واسط', 'qadisiyah': 'الديوانية', 'dhi-qar': 'ذي قار',
+  'maysan': 'ميسان', 'muthanna': 'المثنى', 'halabja': 'حلبجة',
+};
+
+/// One governorate's place file (from governorates.json).
+class GovernorateInfo {
+  final String slug, nameAr, nameEn;
+  final int count, bytes;
+  final List<List<List<double>>> rings; // outline, [lng, lat] points
+  const GovernorateInfo(this.slug, this.nameAr, this.nameEn, this.count, this.bytes, this.rings);
+
+  bool contains(LatLng p) {
+    var inside = false;
+    for (final ring in rings) {
+      for (var i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        final xi = ring[i][0], yi = ring[i][1], xj = ring[j][0], yj = ring[j][1];
+        if ((yi > p.lat) != (yj > p.lat) &&
+            p.lng < (xj - xi) * (p.lat - yi) / (yj - yi) + xi) {
+          inside = !inside;
+        }
+      }
+    }
+    return inside;
+  }
+}
+
+List<GovernorateInfo> _parseGovs(String raw) {
+  final out = <GovernorateInfo>[];
+  final list = (jsonDecode(raw) as Map)['governorates'] as List? ?? const [];
+  for (final g in list) {
+    final m = (g as Map).cast<String, dynamic>();
+    final rings = <List<List<double>>>[];
+    final o = m['outline'] as Map?;
+    List<List<double>> ring(List r) =>
+        [for (final p in r) [((p as List)[0] as num).toDouble(), (p[1] as num).toDouble()]];
+    if (o != null && o['type'] == 'Polygon') {
+      for (final r in o['coordinates'] as List) {
+        rings.add(ring(r as List));
+      }
+    } else if (o != null && o['type'] == 'MultiPolygon') {
+      for (final poly in o['coordinates'] as List) {
+        for (final r in poly as List) {
+          rings.add(ring(r as List));
+        }
+      }
+    }
+    out.add(GovernorateInfo(m['slug'] as String, (m['ar'] ?? '') as String,
+        (m['en'] ?? '') as String, (m['count'] as num?)?.toInt() ?? 0,
+        (m['bytes'] as num?)?.toInt() ?? 0, rings));
+  }
+  return out;
+}
+
+/// Offline index of places in Iraq, built from open data (OpenStreetMap,
+/// Overture Maps, GeoNames, Wikidata) by tool/build_iraq_places.py.
+///
+/// Baghdad and the important places of all Iraq come inside the app. Other
+/// governorates are downloaded once (automatically for the one you are in,
+/// or from Settings) and then work without internet.
 ///
 /// Search is forgiving: partial words, spelling mistakes, missing words,
 /// place types ("مستشفى", "بنزينخانة") and area names ("المنصور") all work.
 class LocalPlaces {
+  static const _releaseUrl =
+      'https://github.com/AliBmma/roadly/releases/download/places';
+
   static List<LocalPlace> _all = const [];
+  static final _keys = <String>{};
+  static final loadedGovs = <String>{};
+  static List<GovernorateInfo> governorates = const [];
   static Future<void>? _loading;
+  static final _downloading = <String, Future<bool>>{};
 
   static int get count => _all.length;
+
+  static void _add(List<LocalPlace> list) {
+    final merged = List<LocalPlace>.of(_all);
+    for (final p in list) {
+      final k = '${p.nameAr}|${p.nameEn}|${p.location.lat.toStringAsFixed(3)}|${p.location.lng.toStringAsFixed(3)}';
+      if (_keys.add(k)) merged.add(p);
+    }
+    _all = merged;
+  }
+
+  static Future<Directory> _dir() async {
+    final d = Directory('${(await getApplicationSupportDirectory()).path}/places');
+    if (!await d.exists()) await d.create(recursive: true);
+    return d;
+  }
 
   static Future<void> load() {
     return _loading ??= () async {
       try {
-        final raw = await rootBundle.loadString('assets/places/baghdad.json');
-        _all = await compute(_parse, raw);
+        governorates = _parseGovs(await rootBundle.loadString('assets/places/governorates.json'));
+      } catch (_) {}
+      for (final f in const ['baghdad', 'national']) {
+        try {
+          final raw = await rootBundle.loadString('assets/places/$f.json');
+          _add(await compute(_parse, raw));
+          if (f == 'baghdad') loadedGovs.add('baghdad');
+        } catch (e) {
+          debugPrint('LocalPlaces $f failed: $e');
+        }
+      }
+      // Governorates downloaded earlier.
+      try {
+        final dir = await _dir();
+        await for (final f in dir.list()) {
+          final name = f.path.split('/').last;
+          final m = RegExp(r'^gov-(.+)\.json$').firstMatch(name);
+          if (m == null || loadedGovs.contains(m.group(1))) continue;
+          _add(await compute(_parse, await File(f.path).readAsString()));
+          loadedGovs.add(m.group(1)!);
+        }
       } catch (e) {
-        debugPrint('LocalPlaces load failed: $e');
+        debugPrint('LocalPlaces downloads failed: $e');
       }
     }();
+  }
+
+  /// Governorate that contains [p], if known.
+  static GovernorateInfo? governorateAt(LatLng p) {
+    for (final g in governorates) {
+      if (g.contains(p)) return g;
+    }
+    return null;
+  }
+
+  static Future<bool> isDownloaded(String slug) async =>
+      slug == 'baghdad' || await File('${(await _dir()).path}/gov-$slug.json').exists();
+
+  /// Makes sure the places around [p] are loaded, downloading them if needed.
+  static Future<void> ensureAround(LatLng p) async {
+    await load();
+    final g = governorateAt(p);
+    if (g == null || loadedGovs.contains(g.slug)) return;
+    await download(g.slug);
+  }
+
+  /// Downloads one governorate's places (about 1–10 MB compressed).
+  static Future<bool> download(String slug, {void Function(double)? onProgress}) {
+    return _downloading[slug] ??= () async {
+      try {
+        final client = http.Client();
+        final res = await client.send(http.Request('GET', Uri.parse('$_releaseUrl/gov-$slug.json.gz')));
+        if (res.statusCode != 200) return false;
+        final total = res.contentLength ?? 0;
+        final bytes = <int>[];
+        await for (final chunk in res.stream) {
+          bytes.addAll(chunk);
+          if (total > 0) onProgress?.call(bytes.length / total);
+        }
+        client.close();
+        final raw = utf8.decode(gzip.decode(bytes));
+        final list = await compute(_parse, raw);
+        await File('${(await _dir()).path}/gov-$slug.json').writeAsString(raw);
+        if (!loadedGovs.contains(slug)) {
+          _add(list);
+          loadedGovs.add(slug);
+        }
+        return true;
+      } catch (e) {
+        debugPrint('LocalPlaces download $slug failed: $e');
+        return false;
+      } finally {
+        _downloading.remove(slug);
+      }
+    }();
+  }
+
+  /// Removes a downloaded governorate (it stops working offline).
+  static Future<void> remove(String slug) async {
+    if (slug == 'baghdad') return;
+    final f = File('${(await _dir()).path}/gov-$slug.json');
+    if (await f.exists()) await f.delete();
+    _all = _all.where((p) => p.gov != slug || p.rank >= 30).toList();
+    loadedGovs.remove(slug);
+    _keys
+      ..clear()
+      ..addAll(_all.map((p) =>
+          '${p.nameAr}|${p.nameEn}|${p.location.lat.toStringAsFixed(3)}|${p.location.lng.toStringAsFixed(3)}'));
   }
 
   static Future<List<LocalPlace>> search(String query,
@@ -205,6 +380,7 @@ class LocalPlaces {
       score -= (words.length - matched) * 4;
       if (p.kind.startsWith('place=')) score += 2;
       score -= p.wordCount * 0.4; // prefer short, precise names
+      score += p.rank / 10; // well-known places first (cities, big hospitals…)
       if (near != null) {
         // -1 per 4 km; "nearest …" makes distance count much more
         score -= haversine(near, p.location) / (nearest ? 600 : 4000);

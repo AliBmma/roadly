@@ -25,11 +25,11 @@ class SearchService {
   static const _ua = 'Taiz-navigation/1.0 (https://www.aicelliq.com)';
   static const _searchLang = 'ar';
 
-  // Greater Baghdad: west, south, east, north.
-  static const _w = 44.10, _s = 33.12, _e = 44.65, _n = 33.55;
-  static const _bboxParam = '44.10,33.12,44.65,33.55';
+  // Iraq: west, south, east, north.
+  static const _w = 38.79, _s = 29.06, _e = 48.80, _n = 37.39;
+  static const _bboxParam = '38.79,29.06,48.80,37.39';
 
-  static bool _inBaghdad(LatLng p) =>
+  static bool _inIraq(LatLng p) =>
       p.lng >= _w && p.lng <= _e && p.lat >= _s && p.lat <= _n;
 
   final http.Client _client;
@@ -40,8 +40,8 @@ class SearchService {
   Future<List<Place>> search(String query, {LatLng? near}) async {
     final q = query.trim();
     if (q.isEmpty) return const [];
-    // Rank around the driver when in Baghdad, otherwise the city centre.
-    final center = (near != null && _inBaghdad(near))
+    // Rank around the driver when in Iraq, otherwise Baghdad's centre.
+    final center = (near != null && _inIraq(near))
         ? near
         : const LatLng(AppConfig.defaultLat, AppConfig.defaultLng);
 
@@ -54,9 +54,9 @@ class SearchService {
     final local = results[0];
 
     // Best local matches first, then online sources, then the rest.
-    // Online sources are filtered to Baghdad too.
+    // Online sources are filtered to Iraq too.
     List<Place> inCity(List<Place> l) =>
-        l.where((p) => _inBaghdad(p.location)).toList();
+        l.where((p) => _inIraq(p.location)).toList();
     final ordered = <Place>[
       ...local.take(8),
       ...inCity(results[1]),
@@ -102,7 +102,7 @@ class SearchService {
           [
             kindLabelAr(h.kind),
             h.area,
-            'بغداد',
+            governorateNamesAr[h.gov] ?? '',
             if (h.nameAr.isNotEmpty && h.nameEn.isNotEmpty) h.nameEn,
           ].where((s) => s.isNotEmpty).join(' · '),
           h.location,
@@ -159,7 +159,7 @@ class SearchService {
       'limit': '8',
       'lat': center.lat.toString(),
       'lon': center.lng.toString(),
-      'bbox': _bboxParam, // Baghdad only
+      'bbox': _bboxParam, // Iraq only
     });
     final res = await _client.get(uri, headers: {'User-Agent': _ua});
     if (res.statusCode != 200) return const [];
@@ -200,7 +200,7 @@ class SearchService {
       'accept-language': 'ar',
       'countrycodes': 'iq',
       'limit': '8',
-      'viewbox': '44.10,33.55,44.65,33.12', // Baghdad only
+      'viewbox': '38.79,37.39,48.80,29.06', // Iraq only
       'bounded': '1',
     });
     final res = await _client.get(uri, headers: {'User-Agent': _ua});
