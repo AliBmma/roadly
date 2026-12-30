@@ -113,7 +113,12 @@ class LaneDetector {
       l /= k;
       r /= k;
       if ((l - r).abs() < 8) continue;
-      out.add(RoadEdge(ln, l < r, v));
+      // The car is ON the road, so the road is on the side of the edge that
+      // faces the bottom-centre of the image (works by day and night; the
+      // darker-side rule failed where asphalt is lighter than the pavement).
+      final xb = ln.xAt(yBot.toDouble());
+      if ((xb - pw / 2).abs() < pw * 0.08) continue; // runs into our own path
+      out.add(RoadEdge(ln, xb > pw / 2, v));
       if (out.length >= 4) break;
     }
     return out;

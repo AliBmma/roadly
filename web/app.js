@@ -852,7 +852,11 @@
       if (k < 16) continue;
       l /= k; r /= k;
       if (Math.abs(l - r) < 8) continue;
-      lines.push({ ...ln, roadLeft: l < r });
+      // The car is ON the road: the road is on the side of the edge facing
+      // the bottom-centre of the picture (works by day and night).
+      const xb = ln.a * yBot + ln.b;
+      if (Math.abs(xb - PW / 2) < PW * 0.08) continue;
+      lines.push({ ...ln, roadLeft: xb > PW / 2 });
       if (lines.length >= 4) break;
     }
     if (!lines.length) return;
