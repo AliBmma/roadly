@@ -437,7 +437,8 @@
       score -= (words.length - matched) * 4;
       if (p.kind.startsWith('place=')) score += 2;
       score -= p.wc * 0.4; // prefer short, precise names
-      if (near) score -= dist2(near, p) / (nearest ? 600 : 4000);
+      // Near places first, but a famous city 300 km away still beats a shop named after it.
+      if (near) { const d = dist2(near, p); score -= nearest ? d / 600 : Math.log2(1 + d / 1000) * 1.2; }
       score += (p.rank || 0) / 10; // well-known places first
       out.push([score, p]);
     }
@@ -446,7 +447,7 @@
     const res = [];
     for (const [, p] of out) {
       const nm = norm(p.ar || p.en);
-      if (res.some((r) => norm(r.ar || r.en) === nm && dist2(r, p) < 1000)) continue;
+      if (res.some((r) => norm(r.ar || r.en) === nm && dist2(r, p) < 3000)) continue;
       res.push(p);
       if (res.length >= limit) break;
     }
@@ -468,7 +469,7 @@
     if (r.length < 4) r = runSearch(words, near, 8, true, nearest);
     return r.map((p) => ({
       name: lang === 'ar' ? p.ar || p.en : p.en || p.ar,
-      addr: [KIND_LABEL[(p.kind.split('=').pop())] || '', p.area, GOV_AR[p.gov] || ''].filter(Boolean).join(' · '),
+      addr: [...new Set([KIND_LABEL[(p.kind.split('=').pop())] || '', p.area, GOV_AR[p.gov] || ''].filter(Boolean))].join(' · '),
       lng: p.lng, lat: p.lat,
     }));
   }

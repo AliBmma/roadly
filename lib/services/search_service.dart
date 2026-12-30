@@ -99,12 +99,12 @@ class SearchService {
       for (final h in hits)
         Place(
           h.displayName,
-          [
+          <String>{
             kindLabelAr(h.kind),
             h.area,
             governorateNamesAr[h.gov] ?? '',
             if (h.nameAr.isNotEmpty && h.nameEn.isNotEmpty) h.nameEn,
-          ].where((s) => s.isNotEmpty).join(' · '),
+          }.where((s) => s.isNotEmpty).join(' · '),
           h.location,
           source: 'osm-local',
         ),
@@ -227,7 +227,8 @@ class SearchService {
       final n = normalizeSearch(p.name);
       final dup = out.any((o) {
         final d = haversine(o.location, p.location);
-        return d < 20 || (d < 150 && normalizeSearch(o.name) == n);
+        // Same name nearby is the same place (an airport or campus can be 3 km across).
+        return d < 20 || (d < 3000 && normalizeSearch(o.name) == n);
       });
       if (!dup) out.add(p);
     }

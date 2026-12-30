@@ -382,8 +382,10 @@ class LocalPlaces {
       score -= p.wordCount * 0.4; // prefer short, precise names
       score += p.rank / 10; // well-known places first (cities, big hospitals…)
       if (near != null) {
-        // -1 per 4 km; "nearest …" makes distance count much more
-        score -= haversine(near, p.location) / (nearest ? 600 : 4000);
+        // Near places first, but a famous city 300 km away still beats a
+        // shop named after it; "nearest …" makes distance count much more.
+        final d = haversine(near, p.location);
+        score -= nearest ? d / 600 : math.log(1 + d / 1000) / math.ln2 * 1.2;
       }
       scored.add(MapEntry(score, p));
     }

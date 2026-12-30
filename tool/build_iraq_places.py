@@ -931,8 +931,9 @@ def assign_areas(places, govs, admin=None):
                 for a in lgrid.get((gx + dx, gy + dy), ()):
                     d = km(a["lat"], a["lng"], lat, lng)
                     r = radius[a["kind"]]
-                    if d < r and d / r < score:
-                        best, score = a["ar"] or a["en"], d / r
+                    sc = d / r * (1.0 if a["ar"] else 1.8)  # Arabic area names preferred
+                    if d < r and sc < score:
+                        best, score = a["ar"] or a["en"], sc
         return best
 
     last = None
