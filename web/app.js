@@ -121,23 +121,10 @@
       const i = e.features?.[0]?.properties?.i;
       if (i != null) selectRoute(+i);
     });
-    // Tap a place name on the map → drive there.
-    try {
-      map.addInteraction('poi-click', {
-        type: 'click', target: { featuresetId: 'poi', importId: 'basemap' },
-        handler: (e) => {
-          if (mode !== 'browse') return false;
-          const f = e.feature;
-          const c = f.geometry.coordinates;
-          poiTapAt = Date.now();
-          openPreview({ name: f.properties.name || tr('مكان', 'Place'), addr: f.properties.class || '', lng: c[0], lat: c[1] });
-          return true;
-        },
-      });
-    } catch (_) { /* older style */ }
+    // Place names on the map: a long press on one drives there (see longPress).
   });
-  // Tap ANYWHERE on the map (a street, a building, an empty spot) → a pin
-  // with "Drive here", like the app. Right click / long press does the same.
+  // Long press ANYWHERE on the map (a street, a building, an empty spot) → a
+  // pin with "Drive here", like the app. Right click does the same.
   let poiTapAt = 0;
   const pickPopup = new mapboxgl.Popup({ closeButton: true, closeOnClick: false, offset: 18, maxWidth: '280px' });
   const pinEl = document.createElement('div');
@@ -168,16 +155,61 @@
     } catch (_) {}
   }
   pickPopup.on('close', () => pin.remove());
-  map.on('click', (e) => {
-    if (mode !== 'browse' || Date.now() - poiTapAt < 400) return;
-    if (map.getLayer('alts') && map.queryRenderedFeatures(e.point, { layers: ['alts'] }).length) return;
-    if (map.getLayer('cat-pins-dot') && map.queryRenderedFeatures(e.point, { layers: ['cat-pins-dot'] }).length) return;
-    $('results').hidden = true;
-    pickPlace(e.lngLat);
+  // Choosing a spot to drive to needs a long press (a normal tap only closes
+  // the search list), so moving around the map never drops a pin by mistake.
+  map.on('click', () => {
+    if (mode === 'browse' && Date.now() - poiTapAt > 400) $('results').hidden = true;
   });
-  map.on('contextmenu', (e) => {
+  let pressTimer = null, pressAt = null, pressedAt = 0;
+  const cancelPress = () => { clearTimeout(pressTimer); pressTimer = null; };
+  function longPress(lngLat, point) {
     if (mode !== 'browse') return;
-    pickPlace(e.lngLat);
+    pressedAt = Date.now();
+    $('results').hidden = true;
+    try { navigator.vibrate && navigator.vibrate(30); } catch (_) {}
+    // Pressed on a shop or place name of the map: use that place.
+    try {
+      const f = point && map.queryRenderedFeatures(point, { target: { featuresetId: 'poi', importId: 'basemap' } })[0];
+      if (f && f.properties && f.properties.name) {
+        const c = f.geometry.coordinates;
+        openPreview({ name: f.properties.name, addr: f.properties.class || '', lng: c[0], lat: c[1] });
+        return;
+      }
+    } catch (_) {}
+    pickPlace(lngLat);
+  }
+  map.on('touchstart', (e) => {
+    cancelPress();
+    if (mode !== 'browse' || (e.originalEvent.touches && e.originalEvent.touches.length > 1)) return;
+    pressAt = e.point;
+    const lngLat = e.lngLat, pt = e.point;
+    pressTimer = setTimeout(() => { pressTimer = null; longPress(lngLat, pt); }, 550);
+  });
+  map.on('touchmove', (e) => {
+    if (pressTimer && pressAt && Math.hypot(e.point.x - pressAt.x, e.point.y - pressAt.y) > 10) cancelPress();
+  });
+  map.on('touchend', cancelPress);
+  map.on('touchcancel', cancelPress);
+  map.on('dragstart', cancelPress);
+  map.on('zoomstart', cancelPress);
+  map.on('rotatestart', cancelPress);
+  map.on('pitchstart', cancelPress);
+  // Computer: hold the mouse button, or right-click.
+  map.on('mousedown', (e) => {
+    cancelPress();
+    if (e.originalEvent.button !== 0 || mode !== 'browse') return;
+    pressAt = e.point;
+    const lngLat = e.lngLat, pt = e.point;
+    pressTimer = setTimeout(() => { pressTimer = null; longPress(lngLat, pt); }, 600);
+  });
+  map.on('mousemove', (e) => {
+    if (pressTimer && pressAt && Math.hypot(e.point.x - pressAt.x, e.point.y - pressAt.y) > 6) cancelPress();
+  });
+  map.on('mouseup', cancelPress);
+  map.on('contextmenu', (e) => {
+    cancelPress();
+    if (Date.now() - pressedAt < 1000) return; // already handled by the long press
+    longPress(e.lngLat, e.point);
   });
 
   // ------------------------------------------------------------------ me

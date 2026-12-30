@@ -169,3 +169,6 @@ body.navigating .mapboxgl-ctrl-bottom-left, body.navigating .mapboxgl-ctrl-botto
 .pick { display: grid; gap: 6px; min-width: 200px; }
 .pick b { font-size: 16px; }
 .pick .btn { padding: 11px; font-size: 16px; margin-top: 4px; }
+
+/* Long press on the map picks a place: no iPhone text/copy menu there. */
+#map, #map * { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
