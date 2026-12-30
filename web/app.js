@@ -681,6 +681,8 @@
     yaw: +(localStorage.getItem('ar.yaw') || 0),
     fov: +(localStorage.getItem('ar.fov') || 60),
     h: +(localStorage.getItem('ar.h') || 1.3),
+    // the road nearest the car is hidden by the dashboard: start the path here
+    start: +(localStorage.getItem('ar.start') || 9),
   };
   let arOn = false, arStream = null, tilt = { beta: 90, gamma: 0, ok: false };
   // World-locked camera direction (compass), so the path stays on the street
@@ -723,7 +725,7 @@
       toast(tr('تعذّر فتح الكاميرا. اسمح للموقع باستخدام الكاميرا.', 'Could not open the camera. Allow camera access.'), 5000);
       return;
     }
-    $('cYaw').value = cal.yaw; $('cFov').value = cal.fov; $('cH').value = cal.h;
+    $('cYaw').value = cal.yaw; $('cFov').value = cal.fov; $('cH').value = cal.h; $('cStart').value = cal.start;
     $('ar').hidden = false;
     vis.lat = 0;
     arOn = true;
@@ -750,7 +752,7 @@
     navUpdate();
   };
   $('arCal').onclick = () => ($('arCalPanel').hidden = !$('arCalPanel').hidden);
-  for (const [id, k] of [['cYaw', 'yaw'], ['cFov', 'fov'], ['cH', 'h']]) {
+  for (const [id, k] of [['cYaw', 'yaw'], ['cFov', 'fov'], ['cH', 'h'], ['cStart', 'start']]) {
     $(id).oninput = () => { cal[k] = +$(id).value; localStorage.setItem('ar.' + k, cal[k]); };
   }
 
@@ -953,7 +955,7 @@
     $('arSeen').hidden = !(performance.now() - vis.seen < 900);
     const L = [], R = [];
     const end = Math.min(n.total, along + 220);
-    for (let a = along + 2; a < end; a += 2) {
+    for (let a = along + cal.start; a < end; a += 2) {
       const [p0, hd] = headAt(a);
       const nx = Math.cos(hd), ny = -Math.sin(hd);
       const p = [p0[0] + nx * shift(a), p0[1] + ny * shift(a)];
@@ -974,7 +976,7 @@
       g.strokeStyle = lighter(routeColor); g.lineWidth = 2; g.stroke();
       // chevrons every 8 m
       g.fillStyle = 'rgba(255,255,255,.92)';
-      for (let a = along + 8 - (along % 8); a < end - 2; a += 8) {
+      for (let a = along + cal.start + 4 - ((along + cal.start + 4) % 8); a < end - 2; a += 8) {
         const [p0, hd] = headAt(a);
         const fx = Math.sin(hd), fy = Math.cos(hd), nx = Math.cos(hd), ny = -Math.sin(hd);
         const p = [p0[0] + nx * shift(a), p0[1] + ny * shift(a)];

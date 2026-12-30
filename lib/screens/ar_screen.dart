@@ -179,6 +179,8 @@ class _ArScreenState extends State<ArScreen>
 
   // Calibration (saved).
   double _fov = 52, _yaw = 0, _height = 1.3;
+  // The road nearest the car is hidden by the dashboard: start the path here.
+  double _startDist = 9;
 
   // Corrections learned from the lane lines the camera sees.
   final _detector = LaneDetector();
@@ -253,6 +255,7 @@ class _ArScreenState extends State<ArScreen>
         _fov = p.getDouble('ar.fov') ?? 52;
         _yaw = p.getDouble('ar.yaw') ?? 0;
         _height = p.getDouble('ar.height') ?? 1.3;
+        _startDist = p.getDouble('ar.start') ?? 9;
       });
     });
   }
@@ -583,6 +586,7 @@ class _ArScreenState extends State<ArScreen>
     await p.setDouble('ar.fov', _fov);
     await p.setDouble('ar.yaw', _yaw);
     await p.setDouble('ar.height', _height);
+    await p.setDouble('ar.start', _startDist);
   }
 
   void _calibrate() {
@@ -635,6 +639,8 @@ class _ArScreenState extends State<ArScreen>
                   (x) => _yaw = x),
               slider(tr('زاوية العدسة', 'Lens width'), _fov, 35, 80, '°',
                   (x) => _fov = x),
+              slider(tr('بداية الخط', 'Path starts'), _startDist, 3, 20, 'm',
+                  (x) => _startDist = x),
               slider(tr('ارتفاع الهاتف', 'Phone height'), _height, 0.8, 2.0,
                   'm', (x) => _height = x),
               TextButton(
@@ -792,6 +798,7 @@ class _ArScreenState extends State<ArScreen>
                   info: info,
                   pose: pose,
                   lateral: _lateral,
+                  startDist: _startDist,
                   laneChange: move * _laneW,
                   seenLanes: seen,
                   merging: merging,
@@ -1146,6 +1153,7 @@ class _GeoArPainter extends CustomPainter {
   final _Pose pose;
   final double lateral; // m, + = right
   final double laneChange; // m to the recommended lane, + = right
+  final double startDist; // path starts this far ahead (dashboard hides the rest)
   final List<(Offset, Offset)> seenLanes;
   final bool merging;
   _GeoArPainter({
@@ -1153,6 +1161,7 @@ class _GeoArPainter extends CustomPainter {
     required this.pose,
     required this.lateral,
     this.laneChange = 0,
+    this.startDist = 9,
     required this.seenLanes,
     required this.merging,
   });
@@ -1195,7 +1204,7 @@ class _GeoArPainter extends CustomPainter {
     const half = 0.8;
     final left = <Offset>[], right = <Offset>[];
     final end = math.min(info.routeAlong.last, along + 220);
-    for (var a = along + 2; a < end; a += 2) {
+    for (var a = along + startDist; a < end; a += 2) {
       final (x, y, hd) = info.at(a);
       final nx = math.cos(hd), ny = -math.sin(hd); // to the right
       final s = shift(a);
@@ -1234,7 +1243,7 @@ class _GeoArPainter extends CustomPainter {
       // White chevrons painted on the road every 8 m.
       final chev = Paint()..color = Colors.white.withValues(alpha: 0.9);
       final phase = along % 8;
-      for (var a = along + 8 - phase; a < end - 2; a += 8) {
+      for (var a = along + startDist + 4 - (along + startDist + 4) % 8; a < end - 2; a += 8) {
         final (x0, y0, hd) = info.at(a);
         final fx = math.sin(hd), fy = math.cos(hd);
         final nx = math.cos(hd), ny = -math.sin(hd);
