@@ -129,16 +129,54 @@
           if (mode !== 'browse') return false;
           const f = e.feature;
           const c = f.geometry.coordinates;
+          poiTapAt = Date.now();
           openPreview({ name: f.properties.name || tr('مكان', 'Place'), addr: f.properties.class || '', lng: c[0], lat: c[1] });
           return true;
         },
       });
     } catch (_) { /* older style */ }
   });
-  // Long press / right click anywhere → drive there.
+  // Tap ANYWHERE on the map (a street, a building, an empty spot) → a pin
+  // with "Drive here", like the app. Right click / long press does the same.
+  let poiTapAt = 0;
+  const pickPopup = new mapboxgl.Popup({ closeButton: true, closeOnClick: false, offset: 18, maxWidth: '280px' });
+  const pinEl = document.createElement('div');
+  pinEl.innerHTML = '<svg width="34" height="44" viewBox="0 0 34 44"><path d="M17 1C8.2 1 1 8 1 16.6 1 28.4 17 43 17 43s16-14.6 16-26.4C33 8 25.8 1 17 1z" fill="#E53935" stroke="#fff" stroke-width="2"/><circle cx="17" cy="16.5" r="6" fill="#fff"/></svg>';
+  const pin = new mapboxgl.Marker({ element: pinEl, anchor: 'bottom' });
+  async function pickPlace(lngLat) {
+    const lng = lngLat.lng, lat = lngLat.lat;
+    pin.setLngLat([lng, lat]).addTo(map);
+    const box = document.createElement('div');
+    box.className = 'pick';
+    box.innerHTML = `<b></b><div class="muted"></div><button class="btn go"></button>`;
+    box.querySelector('b').textContent = tr('موقع محدد', 'Selected place');
+    box.querySelector('.muted').textContent = lat.toFixed(5) + ', ' + lng.toFixed(5);
+    const go = box.querySelector('button');
+    go.textContent = tr('القيادة إلى هنا', 'Drive here');
+    let place = { name: tr('موقع محدد', 'Selected place'), addr: '', lng, lat };
+    go.onclick = () => { pickPopup.remove(); pin.remove(); openPreview(place); };
+    pickPopup.setLngLat([lng, lat]).setDOMContent(box).addTo(map);
+    // Name it from the address (street / area) when there is one.
+    try {
+      const d = await (await fetch(`https://api.mapbox.com/search/geocode/v6/reverse?longitude=${lng}&latitude=${lat}&language=${lang}&limit=1&access_token=${TOKEN}`)).json();
+      const p = d.features?.[0]?.properties;
+      if (p) {
+        place = { name: p.name || place.name, addr: p.place_formatted || p.full_address || '', lng, lat };
+        box.querySelector('b').textContent = place.name;
+        box.querySelector('.muted').textContent = place.addr;
+      }
+    } catch (_) {}
+  }
+  pickPopup.on('close', () => pin.remove());
+  map.on('click', (e) => {
+    if (mode !== 'browse' || Date.now() - poiTapAt < 400) return;
+    if (map.getLayer('alts') && map.queryRenderedFeatures(e.point, { layers: ['alts'] }).length) return;
+    $('results').hidden = true;
+    pickPlace(e.lngLat);
+  });
   map.on('contextmenu', (e) => {
     if (mode !== 'browse') return;
-    openPreview({ name: tr('موقع محدد', 'Dropped pin'), addr: e.lngLat.lat.toFixed(5) + ', ' + e.lngLat.lng.toFixed(5), lng: e.lngLat.lng, lat: e.lngLat.lat });
+    pickPlace(e.lngLat);
   });
 
   // ------------------------------------------------------------------ me
@@ -335,6 +373,7 @@
   }
   function setMode(m) {
     mode = m;
+    if (m !== 'browse') { try { pickPopup.remove(); pin.remove(); } catch (_) {} }
     document.querySelectorAll('.browse-only').forEach((el) => (el.hidden = m !== 'browse'));
     $('preview').hidden = m !== 'preview';
     $('nav').hidden = m !== 'nav';
