@@ -16,8 +16,9 @@ class LocalPlace {
   final List<String> nameTokens; // normalised name words (+ alternatives)
   final List<String> extraTokens; // type words + area
   final List<String> latinTokens; // Arabic names in Latin letters (khld)
+  final int wordCount; // words in the shown name
   const LocalPlace(this.nameAr, this.nameEn, this.location, this.kind,
-      this.area, this.nameTokens, this.extraTokens, this.latinTokens);
+      this.area, this.nameTokens, this.extraTokens, this.latinTokens, this.wordCount);
 
   String get displayName => nameAr.isNotEmpty ? nameAr : nameEn;
 }
@@ -29,6 +30,17 @@ List<String> _tokens(String normalized) => normalized
     .toSet()
     .toList();
 
+/// Name words plus each pair of neighbouring words joined, so "سوبر ماركت"
+/// and "سوبرماركت" (or "بنزين خانه" / "بنزينخانه") find each other.
+List<String> _nameTokens(String normalized) {
+  final t = _tokens(normalized);
+  final words = normalized.split(' ').map(stripArticle).where((w) => w.isNotEmpty).toList();
+  for (var i = 0; i + 1 < words.length; i++) {
+    t.add(words[i] + words[i + 1]);
+  }
+  return t;
+}
+
 List<LocalPlace> _parse(String raw) {
   final list = jsonDecode(raw) as List;
   final out = <LocalPlace>[];
@@ -37,7 +49,7 @@ List<LocalPlace> _parse(String raw) {
     String at(int i) => r.length > i ? (r[i] ?? '').toString() : '';
     final ar = at(0), en = at(1), kind = at(4), alt = at(5), area = at(6);
     final names = normalizeSearch('$ar $en $alt');
-    final nameToks = _tokens(names);
+    final nameToks = _nameTokens(names);
     // English words for Arabic place words ("مجمع سكني" → complex residential).
     final english = StringBuffer();
     final latin = <String>{};
@@ -60,6 +72,7 @@ List<LocalPlace> _parse(String raw) {
       nameToks,
       _tokens(extra),
       latin.toList(),
+      math.max(1, _tokens(normalizeSearch(ar.isNotEmpty ? ar : en)).length),
     ));
   }
   return out;
@@ -98,10 +111,12 @@ double _wordScore(String w, List<String> tokens, {required bool fuzzy}) {
       best = math.max(best, 7 + w.length / t.length);
     } else if (w.length >= 3 && t.contains(w)) {
       best = math.max(best, 5.0);
+    } else if (fuzzy && best < 6 && w.length >= 3 && looseArabic(t) == looseArabic(w)) {
+      best = 6; // same word spelt with sound-alike letters (ظ/ض, ق/ك …)
     } else if (fuzzy && maxTypos > 0 && best < 4) {
       // A typo in a whole word, or in the start of a longer word.
       final prefix = t.length > w.length + 1 ? t.substring(0, w.length) : t;
-      if (_distance(w, prefix, maxTypos) <= maxTypos) best = 4;
+      if (_distance(looseArabic(w), looseArabic(prefix), maxTypos) <= maxTypos) best = 4;
     }
   }
   return best;
@@ -132,19 +147,25 @@ class LocalPlaces {
   static Future<List<LocalPlace>> search(String query,
       {LatLng? near, int limit = 20}) async {
     await load();
-    final words = _tokens(normalizeSearch(query));
+    final all = _tokens(normalizeSearch(query));
+    // "وين اقرب بنزينخانه" → wants the nearest fuel station.
+    final wantsNearest = all.any((w) => nearWords.contains(w) || nearWords.contains('ال$w'));
+    var words = all
+        .where((w) => !queryFillerWords.contains(w) && !nearWords.contains(w) && !nearWords.contains('ال$w'))
+        .toList();
+    if (words.isEmpty) words = all;
     if (words.isEmpty || _all.isEmpty) return const [];
 
-    var results = _run(words, near, limit, fuzzy: false);
+    var results = _run(words, near, limit, fuzzy: false, nearest: wantsNearest);
     if (results.length < limit ~/ 2) {
       // Not enough exact or partial hits: also allow spelling mistakes.
-      results = _run(words, near, limit, fuzzy: true);
+      results = _run(words, near, limit, fuzzy: true, nearest: wantsNearest);
     }
     return results;
   }
 
   static List<LocalPlace> _run(List<String> words, LatLng? near, int limit,
-      {required bool fuzzy}) {
+      {required bool fuzzy, bool nearest = false}) {
     // With several words, a place may miss some of them ("missing info").
     final needed = words.length <= 1 ? 1 : (words.length * 0.6).ceil();
     final scored = <MapEntry<double, LocalPlace>>[];
@@ -175,11 +196,18 @@ class LocalPlaces {
       }
       if (matched < needed) continue;
       if (nameHits == 0 && words.length > 1) score -= 2;
+      if (nameHits == words.length) score += 6; // every word is in the name
+      if (nameHits == words.length &&
+          p.wordCount == words.length &&
+          _tokens(normalizeSearch(p.displayName)).join(' ') == words.join(' ')) {
+        score += 3; // the exact name
+      }
       score -= (words.length - matched) * 4;
       if (p.kind.startsWith('place=')) score += 2;
-      score -= p.nameTokens.length * 0.3; // prefer short, precise names
+      score -= p.wordCount * 0.4; // prefer short, precise names
       if (near != null) {
-        score -= haversine(near, p.location) / 4000; // -1 per 4 km
+        // -1 per 4 km; "nearest …" makes distance count much more
+        score -= haversine(near, p.location) / (nearest ? 600 : 4000);
       }
       scored.add(MapEntry(score, p));
     }

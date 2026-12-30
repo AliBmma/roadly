@@ -244,39 +244,186 @@
   }
 
   // ------------------------------------------------------------------ search
+  // Forgiving search (same rules as the app): spelling mistakes, sound-alike
+  // letters, partial or missing words, words joined or split, place types
+  // and Iraqi words ("بنزينخانة"), English letters for Arabic names, and
+  // natural phrases ("وين اقرب صيدلية", "take me to …").
+  const KIND_LABEL = {"hospital": "مستشفى", "clinic": "عيادة", "doctors": "عيادة", "pharmacy": "صيدلية", "restaurant": "مطعم", "fast_food": "مطعم وجبات سريعة", "cafe": "مقهى", "bank": "مصرف", "atm": "صراف آلي", "fuel": "محطة وقود", "school": "مدرسة", "university": "جامعة", "college": "كلية", "kindergarten": "روضة", "place_of_worship": "مكان عبادة", "mosque": "جامع", "police": "شرطة", "fire_station": "دفاع مدني", "parking": "موقف سيارات", "marketplace": "سوق", "supermarket": "سوبرماركت", "mall": "مول", "bakery": "مخبز", "clothes": "ملابس", "mobile_phone": "موبايلات", "electronics": "إلكترونيات", "car_repair": "تصليح سيارات", "car": "معرض سيارات", "hotel": "فندق", "museum": "متحف", "park": "حديقة", "stadium": "ملعب", "sports_centre": "مركز رياضي", "pitch": "ملعب", "government": "دائرة حكومية", "townhall": "بلدية", "embassy": "سفارة", "suburb": "منطقة", "neighbourhood": "محلة", "quarter": "حي", "city": "مدينة", "town": "بلدة", "village": "قرية", "aerodrome": "مطار", "station": "محطة", "bus_station": "كراج", "residential": "سكني", "primary": "شارع رئيسي", "secondary": "شارع", "tertiary": "شارع", "trunk": "طريق سريع", "motorway": "طريق سريع", "residential_road": "شارع", "unclassified": "شارع", "service": "طريق", "living_street": "زقاق", "footway": "ممشى", "bridge": "جسر"};
+  const KIND_SYN = {"hospital": "مستشفى مشفى مستشفيات طوارئ", "clinic": "عيادة عيادات طبيب دكتور مجمع طبي", "doctors": "عيادة طبيب دكتور", "dentist": "طبيب اسنان عيادة اسنان", "pharmacy": "صيدلية صيدليات دواء", "fuel": "محطة وقود بنزينخانة بانزينخانة كازية بنزين", "place_of_worship": "جامع مسجد حسينية كنيسة", "restaurant": "مطعم مطاعم اكل", "fast_food": "مطعم وجبات سريعة سندويش شاورما برغر", "cafe": "مقهى كافيه كوفي قهوة كافي", "bank": "مصرف بنك", "atm": "صراف الي", "school": "مدرسة مدارس", "university": "جامعة كلية", "college": "كلية معهد", "kindergarten": "روضة حضانة", "hotel": "فندق فنادق", "park": "حديقة متنزه منتزه", "mall": "مول مولات", "supermarket": "سوبرماركت ماركت اسواق", "convenience": "ماركت دكان اسواق", "marketplace": "سوق اسواق", "police": "شرطة مركز شرطة", "fire_station": "دفاع مدني اطفاء", "bakery": "مخبز فرن صمون خبز", "car_repair": "تصليح سيارات فيتر كراج تصليح", "car": "معرض سيارات وكالة", "mobile_phone": "موبايلات هواتف", "bus_station": "كراج موقف باصات", "aerodrome": "مطار", "stadium": "ملعب", "pitch": "ملعب ساحة", "government": "دائرة حكومية وزارة", "embassy": "سفارة", "museum": "متحف", "parking": "موقف كراج وقوف", "bridge": "جسر"};
+  const AR_EN = {"مجمع": "complex compound", "سكني": "residential apartment apartments housing", "شقق": "apartments flats", "مستشفي": "hospital", "جامع": "mosque", "مسجد": "mosque", "حسينيه": "husseiniya", "مدرسه": "school", "ثانويه": "secondary high school", "جامعه": "university", "كليه": "college", "سوق": "market souq", "شارع": "street st road", "جسر": "bridge", "حي": "district hay neighborhood", "مطعم": "restaurant", "فندق": "hotel", "صيدليه": "pharmacy", "مول": "mall", "حديقه": "park garden", "ساحه": "square", "مركز": "center centre", "شركه": "company", "مصرف": "bank", "بنك": "bank", "مطار": "airport", "محطه": "station", "عماره": "building", "بنايه": "building", "برج": "tower", "مقهي": "cafe coffee", "كافيه": "cafe coffee", "ملعب": "stadium", "نادي": "club", "وزاره": "ministry", "دائره": "office department"};
+  const AR_LAT = {"ب": "b", "ت": "t", "ث": "t", "ج": "j", "ح": "h", "خ": "kh", "د": "d", "ذ": "z", "ر": "r", "ز": "z", "س": "s", "ش": "sh", "ص": "s", "ض": "d", "ط": "t", "ظ": "z", "غ": "gh", "ف": "f", "ق": "k", "ك": "k", "ل": "l", "م": "m", "ن": "n", "ه": "h", "گ": "g", "چ": "ch", "پ": "p", "ڤ": "v"};
+  const FILLER = new Set(["اريد", "ابي", "ابغي", "اروح", "نروح", "روح", "ودني", "وديني", "خذني", "وين", "شلون", "الى", "الي", "لل", "لـ", "في", "عند", "من", "على", "يم", "يمي", "جنب", "جنبي", "هنا", "اكو", "موجود", "مكان", "محل", "take", "me", "to", "the", "go", "want", "where", "is", "a", "an", "in", "at", "find", "show", "please"]);
+  const NEAR = new Set(["اقرب", "قريب", "قريبه", "القريب", "نزدي", "nearest", "near", "closest", "nearby", "around"]);
   const norm = (s) => (s || '').toLowerCase()
     .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
-    .replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/ئ/g, 'ي').replace(/ؤ/g, 'و')
+    .replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/[ىئ]/g, 'ي').replace(/ؤ/g, 'و')
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660))
+    .replace(/[-_,،.]/g, ' ')
     .replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+  const strip = (w) => (w.length > 3 && w.startsWith('ال') ? w.slice(2) : w);
+  const toks = (s) => [...new Set(s.split(' ').map(strip).filter(Boolean))];
+  const nameToks = (s) => {
+    const t = toks(s);
+    const w = s.split(' ').map(strip).filter(Boolean);
+    for (let i = 0; i + 1 < w.length; i++) t.push(w[i] + w[i + 1]);
+    return t;
+  };
+  const LOOSE = { 'ظ': 'ض', 'ذ': 'ز', 'ث': 'س', 'ص': 'س', 'ط': 'ت', 'ق': 'ك', 'گ': 'ك', 'چ': 'ج', 'ع': 'ا', 'ء': '' };
+  const looseCache = new Map();
+  const loose = (w) => {
+    let v = looseCache.get(w);
+    if (v === undefined) { v = w.replace(/[ظذثصطقگچعء]/g, (c) => LOOSE[c]); looseCache.set(w, v); }
+    return v;
+  };
+  const isLatin = (w) => /[a-z]/.test(w);
+  const collapse = (s) => s.replace(/(.)\1+/g, '$1');
+  const arSkel = (w) => collapse([...(w.endsWith('ه') ? w.slice(0, -1) : w)].map((c) => AR_LAT[c] || '').join(''));
+  // With vowels kept (خلود → khlud, "Khiloud" → khilud) to tell apart names
+  // that share consonants (خلود / خالد).
+  const AR_V = { 'ا': 'a', 'و': 'u', 'ي': 'i' };
+  const vowCache = new Map();
+  const arVow = (w) => {
+    let v = vowCache.get(w);
+    if (v === undefined) { v = collapse([...w].map((c) => AR_LAT[c] || AR_V[c] || '').join('')); vowCache.set(w, v); }
+    return v;
+  };
+  const latVow = (word) => {
+    let w = word.toLowerCase().replace(/[^a-z]/g, '');
+    if ((w.startsWith('al') || w.startsWith('el')) && w.length > 4) w = w.slice(2);
+    w = w.replace(/ou|oo|o|w/g, 'u').replace(/ee|e|y/g, 'i').replace(/q|c/g, 'k').replace(/th/g, 't').replace(/dh/g, 'z');
+    return collapse(w);
+  };
+  const latSkel = (word) => {
+    let w = word.toLowerCase().replace(/[^a-z]/g, '');
+    if ((w.startsWith('al') || w.startsWith('el')) && w.length > 4) w = w.slice(2);
+    w = w.replace(/th/g, 't').replace(/dh/g, 'z').replace(/q/g, 'k').replace(/c/g, 'k').replace(/x/g, 'ks').replace(/kk/g, 'k');
+    if (w.endsWith('h') && !/(kh|sh|gh)$/.test(w)) w = w.slice(0, -1);
+    return collapse(w.replace(/[aeiouwy]/g, ''));
+  };
+  function dist(a, b, max) {
+    if (Math.abs(a.length - b.length) > max) return max + 1;
+    let prev = Array.from({ length: b.length + 1 }, (_, i) => i), cur = new Array(b.length + 1);
+    for (let i = 1; i <= a.length; i++) {
+      cur[0] = i; let rowMin = i;
+      for (let j = 1; j <= b.length; j++) {
+        cur[j] = Math.min(cur[j - 1] + 1, prev[j] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+        if (cur[j] < rowMin) rowMin = cur[j];
+      }
+      if (rowMin > max) return max + 1;
+      [prev, cur] = [cur, prev];
+    }
+    return prev[b.length];
+  }
+  // Score of one typed word against one name word.
+  function tokScore(w, t, lt, lw, maxT, fuzzy) {
+    if (t === w) return 10;
+    if (t.startsWith(w)) return 7 + w.length / t.length;
+    if (w.length >= 3 && t.includes(w)) return 5;
+    if (!fuzzy || w.length < 3) return 0;
+    if (lt === lw) return 6; // sound-alike letters (ظ/ض, ق/ك …)
+    if (!maxT) return 0;
+    const pre = lt.length > lw.length + 1 ? lt.slice(0, lw.length) : lt;
+    return Math.abs(pre.length - lw.length) <= maxT && dist(lw, pre, maxT) <= maxT ? 4 : 0;
+  }
+  // Every distinct word in the index is scored once per typed word, so a
+  // search stays fast even with typo tolerance over ~65k places.
+  let vocab = [], vocabLoose = [];
+  function scoresFor(w, fuzzy) {
+    const m = new Map();
+    const maxT = w.length >= 7 ? 2 : w.length >= 4 ? 1 : 0;
+    const lw = loose(w);
+    for (let i = 0; i < vocab.length; i++) { const v = tokScore(w, vocab[i], vocabLoose[i], lw, maxT, fuzzy); if (v) m.set(vocab[i], v); }
+    return m;
+  }
+  const best = (m, tokens) => { let b = 0; for (const t of tokens) { const v = m.get(t); if (v > b) b = v; } return b; };
   let places = [];
   fetch('places.json').then((r) => (r.ok ? r.json() : [])).then((d) => {
-    places = (Array.isArray(d) ? d : d.places || []).map((p) => Array.isArray(p)
-      ? { ar: p[0], en: p[1], lat: p[2], lng: p[3], kind: p[4], alt: p[5], area: p[6] } : p)
-      .map((p) => ({ ...p, key: norm([p.ar, p.en, p.alt].filter(Boolean).join(' ')) }));
+    places = (Array.isArray(d) ? d : d.places || []).map((p) => {
+      const o = Array.isArray(p) ? { ar: p[0] || '', en: p[1] || '', lat: p[2], lng: p[3], kind: p[4] || '', alt: p[5] || '', area: p[6] || '' } : p;
+      const n = nameToks(norm(`${o.ar} ${o.en} ${o.alt}`));
+      const v = o.kind.includes('=') ? o.kind.split('=').pop() : o.kind;
+      const label = KIND_LABEL[v] || (o.kind.startsWith('highway') ? 'شارع' : '');
+      let english = '';
+      const lt = [];
+      for (const t of n) { if (AR_EN[t]) english += ' ' + AR_EN[t]; if (!isLatin(t)) { const k = arSkel(t); if (k.length >= 2) lt.push(k); } }
+      const extra = toks(norm(`${label} ${KIND_SYN[v] || ''} ${o.kind.replace(/[=_]/g, ' ')} ${o.area}${english}`));
+      return { ...o, n, extra, lt, wc: toks(norm(`${o.ar || o.en}`)).length || 1 };
+    });
+    const set = new Set();
+    for (const p of places) { for (const t of p.n) set.add(t); for (const t of p.extra) set.add(t); for (const t of p.lt) set.add(t); }
+    vocab = [...set];
+    vocabLoose = vocab.map((t) => t.replace(/[ظذثصطقگچعء]/g, (c) => LOOSE[c]));
   }).catch(() => {});
 
-  function localSearch(q) {
-    const words = norm(q).split(' ').filter(Boolean);
-    if (!words.length) return [];
+  function runSearch(words, near, limit, fuzzy, nearest) {
+    const needed = words.length <= 1 ? 1 : Math.ceil(words.length * 0.6);
     const out = [];
+    const sm = words.map((w) => scoresFor(w, fuzzy));
+    const lm = words.map((w) => { const k = isLatin(w) ? latSkel(w) : ''; return k.length >= 2 ? scoresFor(k, fuzzy) : null; });
+    const vowOk = [];
     for (const p of places) {
-      let score = 0;
-      for (const w of words) {
-        const i = p.key.indexOf(w);
-        if (i < 0) { score = -1; break; }
-        score += i === 0 || p.key[i - 1] === ' ' ? 3 : 1;
+      let matched = 0, nameHits = 0, score = 0;
+      for (let wi = 0; wi < words.length; wi++) {
+        const w = words[wi];
+        let s = best(sm[wi], p.n);
+        if (!s && isLatin(w)) {
+          if (lm[wi]) s = best(lm[wi], p.lt) * 0.8;
+          if (s > 0) { // closer spelling with vowels → small extra
+            const vc = vowOk[wi] || (vowOk[wi] = new Map()), v = latVow(w);
+            const near1 = (t) => { let r = vc.get(t); if (r === undefined) { r = !isLatin(t) && dist(v, arVow(t), 2) <= 1; vc.set(t, r); } return r; };
+            if (p.n.some(near1)) s += 2;
+          }
+        }
+        if (s > 0) { matched++; nameHits++; score += s; continue; }
+        const e = best(sm[wi], p.extra);
+        if (e > 0) { matched++; score += e * 0.6; }
       }
-      if (score > 0) out.push([score, p]);
-      if (out.length > 400) break;
+      if (matched < needed) continue;
+      if (!nameHits && words.length > 1) score -= 2;
+      if (nameHits === words.length) score += 6; // every word is in the name
+      if (nameHits === words.length && p.wc === words.length && toks(norm(p.ar || p.en)).join(' ') === words.join(' ')) score += 3; // the exact name
+      score -= (words.length - matched) * 4;
+      if (p.kind.startsWith('place=')) score += 2;
+      score -= p.wc * 0.4; // prefer short, precise names
+      if (near) score -= dist2(near, p) / (nearest ? 600 : 4000);
+      out.push([score, p]);
     }
     out.sort((a, b) => b[0] - a[0]);
-    return out.slice(0, 7).map(([, p]) => ({
-      name: (lang === 'ar' ? p.ar || p.en : p.en || p.ar), addr: p.area || p.kind || '', lng: p.lng, lat: p.lat,
+    // Same name a few hundred metres apart = one place.
+    const res = [];
+    for (const [, p] of out) {
+      const nm = norm(p.ar || p.en);
+      if (res.some((r) => norm(r.ar || r.en) === nm && dist2(r, p) < 1000)) continue;
+      res.push(p);
+      if (res.length >= limit) break;
+    }
+    return res;
+  }
+  const dist2 = (a, p) => {
+    const dLat = rad(p.lat - a.lat), dLng = rad(p.lng - a.lng);
+    const s = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(p.lat)) * Math.sin(dLng / 2) ** 2;
+    return 2 * 6371008.8 * Math.asin(Math.sqrt(s));
+  };
+  function localSearch(q) {
+    const all = toks(norm(q));
+    const nearest = all.some((w) => NEAR.has(w) || NEAR.has('ال' + w));
+    let words = all.filter((w) => !FILLER.has(w) && !NEAR.has(w) && !NEAR.has('ال' + w));
+    if (!words.length) words = all;
+    if (!words.length || !places.length) return [];
+    const near = pos ? { lat: pos.lat, lng: pos.lng } : { lat: HOME[1], lng: HOME[0] };
+    let r = runSearch(words, near, 8, false, nearest);
+    if (r.length < 4) r = runSearch(words, near, 8, true, nearest);
+    return r.map((p) => ({
+      name: lang === 'ar' ? p.ar || p.en : p.en || p.ar,
+      addr: [KIND_LABEL[(p.kind.split('=').pop())] || '', p.area].filter(Boolean).join(' · '),
+      lng: p.lng, lat: p.lat,
     }));
   }
+  // Text sent to Mapbox without the filler words ("وين اقرب …").
+  const cleanQuery = (q) => { const w = toks(norm(q)).filter((x) => !FILLER.has(x) && !NEAR.has(x)); return w.length ? w.join(' ') : q; };
   async function mapboxSearch(q) {
     const prox = pos ? `${pos.lng},${pos.lat}` : HOME.join(',');
-    const url = `https://api.mapbox.com/search/geocode/v6/forward?q=${encodeURIComponent(q)}&bbox=${BBOX.join(',')}` +
+    const url = `https://api.mapbox.com/search/geocode/v6/forward?q=${encodeURIComponent(cleanQuery(q))}&bbox=${BBOX.join(',')}` +
       `&proximity=${prox}&language=${lang}&limit=6&access_token=${TOKEN}`;
     try {
       const d = await (await fetch(url)).json();
@@ -293,9 +440,10 @@
     if (!q) { $('results').hidden = true; return; }
     $('q')._t = setTimeout(async () => {
       const seq = ++searchSeq;
+      const remoteP = mapboxSearch(q); // ask Mapbox while the local index is searched
       const local = localSearch(q);
       showResults(local);
-      const remote = await mapboxSearch(q);
+      const remote = await remoteP;
       if (seq !== searchSeq) return;
       const seen = new Set(local.map((r) => r.lat.toFixed(4) + r.lng.toFixed(4)));
       showResults([...local, ...remote.filter((r) => !seen.has(r.lat.toFixed(4) + r.lng.toFixed(4)))].slice(0, 10));

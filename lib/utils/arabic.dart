@@ -243,3 +243,36 @@ const arabicToEnglishWords = {
   'وزاره': 'ministry',
   'دائره': 'office department',
 };
+
+/// Words people type around what they want ("اريد اروح الى …", "وين اقرب …",
+/// "take me to …"): ignored when matching names.
+const queryFillerWords = {
+  'اريد', 'ابي', 'ابغي', 'اروح', 'نروح', 'روح', 'ودني', 'وديني', 'خذني',
+  'وين', 'شلون', 'الى', 'الي', 'لل', 'لـ', 'في', 'عند', 'من', 'على', 'يم', 'يمي',
+  'جنب', 'جنبي', 'هنا', 'اكو', 'موجود', 'مكان', 'محل',
+  'take', 'me', 'to', 'the', 'go', 'want', 'where', 'is', 'a', 'an', 'in', 'at',
+  'find', 'show', 'please',
+};
+
+/// Words that mean "the nearest one" → sort strongly by distance.
+const nearWords = {
+  'اقرب', 'قريب', 'قريبه', 'القريب', 'نزدي', 'nearest', 'near', 'closest',
+  'nearby', 'around',
+};
+
+/// Loose form for typo matching: letters Iraqis often swap sound the same.
+final _looseCache = <String, String>{};
+
+String looseArabic(String w) => _looseCache[w] ??= _loose(w);
+
+String _loose(String w) {
+  const m = {
+    'ظ': 'ض', 'ذ': 'ز', 'ث': 'س', 'ص': 'س', 'ط': 'ت', 'ق': 'ك', 'گ': 'ك',
+    'چ': 'ج', 'ة': 'ه', 'ى': 'ي', 'ع': 'ا', 'ء': '', 'ئ': 'ي', 'ؤ': 'و',
+  };
+  final b = StringBuffer();
+  for (final ch in w.split('')) {
+    b.write(m[ch] ?? ch);
+  }
+  return b.toString();
+}
