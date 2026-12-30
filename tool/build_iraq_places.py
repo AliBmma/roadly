@@ -560,6 +560,7 @@ def hdx_admin():
         print("HDX admin: dataset not found", file=sys.stderr)
         return {}
     url = None
+    print("HDX admin resources:", [(r.get("name"), r.get("format")) for r in pkg.get("resources", [])])
     for r in pkg.get("resources", []):
         n = (r.get("name", "") + " " + r.get("url", "")).lower()
         if "shp" in n and n.split("?")[0].endswith(".zip") or ("shp" in n and r.get("format", "").lower() in ("shp", "zipped shapefile", "zip")):
@@ -568,51 +569,77 @@ def hdx_admin():
     if not url:
         print("HDX admin: no shapefile resource", file=sys.stderr)
         return {}
+    print(f"HDX admin: {url}")
     raw = fetch(url, timeout=600)
     if not raw:
         return {}
-    z = zipfile.ZipFile(io.BytesIO(raw))
-    names = z.namelist()
+    files = {}
+
+    def collect(zbytes):
+        z = zipfile.ZipFile(io.BytesIO(zbytes))
+        for n in z.namelist():
+            if n.lower().endswith(".zip"):
+                collect(z.read(n))  # zip inside the zip
+            else:
+                files[n] = z.read(n)
+
+    collect(raw)
+    print("HDX admin files:", [n for n in files if n.lower().endswith(".shp")])
     out = {}
     for level in ("1", "2", "3"):
-        shp = next((n for n in names if re.search(rf"adm{level}[^/]*\.shp$", n, re.I)), None)
+        shp = next((n for n in files if re.search(rf"adm(in)?_?{level}[^/]*\.shp$", n.split("/")[-1], re.I)), None)
         if not shp:
             continue
         base = shp[:-4]
         try:
-            rd = shapefile.Reader(shp=io.BytesIO(z.read(base + ".shp")), dbf=io.BytesIO(z.read(base + ".dbf")),
+            rd = shapefile.Reader(shp=io.BytesIO(files[base + ".shp"]), dbf=io.BytesIO(files[base + ".dbf"]),
                                   encoding="utf-8")
         except Exception as e:  # noqa: BLE001
             print(f"HDX admin {level} failed: {e}", file=sys.stderr)
             continue
         fields = [f[0] for f in rd.fields[1:]]
+        print(f"HDX admin {level} fields: {fields}")
         rows = []
         for sr in rd.iterShapeRecords():
             rec = dict(zip(fields, sr.record))
-            def g(*keys):
-                for k in keys:
-                    for f in fields:
-                        if f.upper() == k:
-                            v = str(rec.get(f) or "").strip()
-                            if v:
-                                return v
-                return ""
+
+            def name_of(lv):
+                ar = en = ""
+                for f in fields:
+                    fl = f.lower()
+                    if not re.match(rf"adm(in)?_?{lv}_?", fl) or not ("name" in fl or fl.endswith(("_en", "_ar"))):
+                        continue
+                    if "ref" in fl or "pcode" in fl:
+                        continue
+                    v = str(rec.get(f) or "").strip()
+                    if not v:
+                        continue
+                    if ARABIC.search(v):
+                        ar = ar or v
+                    elif v.isascii():
+                        en = en or v
+                return ar, en
+
             try:
                 geom = shape(sr.shape.__geo_interface__)
             except Exception:  # noqa: BLE001
                 continue
-            rows.append({"ar": g(f"ADM{level}_AR"), "en": g(f"ADM{level}_EN"),
-                         "adm1_ar": g("ADM1_AR"), "adm1_en": g("ADM1_EN"),
-                         "adm2_ar": g("ADM2_AR"), "adm2_en": g("ADM2_EN"), "geom": geom})
+            ar, en = name_of(level)
+            a1, e1 = name_of("1")
+            a2, e2 = name_of("2")
+            rows.append({"ar": ar, "en": en, "adm1_ar": a1, "adm1_en": e1, "adm2_ar": a2, "adm2_en": e2,
+                         "geom": geom})
         out[level] = rows
-        print(f"HDX admin level {level}: {len(rows)} areas")
+        print(f"HDX admin level {level}: {len(rows)} areas, e.g. {[(r['ar'], r['en']) for r in rows[:3]]}")
     return out
 
 
 def hdx_settlements():
     """Villages and towns with Arabic names (OCHA / Iraqi statistics), if HDX has them."""
     out = []
-    for pkg in hdx_search("iraq settlements populated places", rows=15):
+    found = hdx_search("iraq settlements", rows=15) + hdx_search("iraq populated places", rows=15)
+    print("HDX settlement datasets:", [p.get("title") for p in found][:12])
+    for pkg in found:
         title = (pkg.get("title") or "").lower()
         if "iraq" not in title or not any(w in title for w in ("settlement", "populated", "village", "place")):
             continue
