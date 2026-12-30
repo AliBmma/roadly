@@ -638,7 +638,8 @@ def _names_from_record(rec):
     """Arabic and Latin names from any attribute table (field names vary by dataset)."""
     ar = en = ""
     alts = []
-    keys = sorted(rec, key=lambda k: (0 if "name" in k.lower() else 1, k))
+    keys = sorted(rec, key=lambda k: (0 if "name" in k.lower() and k.lower().endswith(("en", "ar")) else
+                                      1 if "name" in k.lower() else 2, k))
     for k in keys:
         kl = k.lower()
         if not ("name" in kl or kl.endswith(("_ar", "_en", "arabic", "english")) or kl in ("ar", "en")):
