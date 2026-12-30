@@ -115,7 +115,7 @@ jobs:
           zip -qr waddini-project.zip . \
             -x 'build/*' '.dart_tool/*' '.git/*' 'waddini.apk' 'waddini-arm64.apk' 'baghdad-places.csv' \
                'android/.gradle/*' 'android/local.properties' '*.iml' '.idea/*' 'dist/*' 'waddini-web.zip' 'waddini-places.json'
-          FILES="waddini-arm64.apk waddini.apk waddini-project.zip waddini-web.zip waddini-places.json $(ls baghdad-places.csv 2>/dev/null)"
+          FILES="waddini-arm64.apk waddini.apk waddini-project.zip waddini-web.zip waddini-places.json $(ls baghdad-places.csv 2>/dev/null || true)"
           # Update the release in place so the last good waddini.ipa is kept
           # even when the iPhone build can't run.
           if gh release view latest >/dev/null 2>&1; then
