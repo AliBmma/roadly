@@ -113,6 +113,58 @@ def fetch(url, timeout=600, data=None, headers=None, tries=3):
 
 # ============================================================ OpenStreetMap
 
+def names(tags):
+    name = (tags.get("name") or "").strip()
+    ar = (tags.get("name:ar") or "").strip()
+    en = (tags.get("name:en") or "").strip()
+    if not ar and ARABIC.search(name):
+        ar = name
+    if not en and name and not ARABIC.search(name):
+        en = name
+    alts = []
+    for k in ("alt_name", "alt_name:ar", "alt_name:en", "old_name", "old_name:ar", "official_name",
+              "official_name:ar", "official_name:en", "short_name", "short_name:ar", "loc_name",
+              "loc_name:ar", "name:ku", "name:ckb", "name:kmr", "name:tr", "brand", "brand:ar",
+              "brand:en", "operator", "int_name"):
+        for v in (tags.get(k) or "").split(";"):
+            v = v.strip()
+            if v and v not in (ar, en) and v not in alts:
+                alts.append(v)
+    if name and name not in (ar, en) and name not in alts:
+        alts.append(name)
+    return ar, en, alts
+
+def kind_of(tags):
+    for k in KIND_KEYS:
+        if k in tags:
+            v = tags[k]
+            if k == "highway" and v not in ROAD_TYPES and v not in ("bus_stop", "services", "rest_area"):
+                return None
+            return k if v == "yes" else f"{k}={v}"
+    return ""
+
+def keep(tags):
+    return "name" in tags or "name:ar" in tags or "name:en" in tags
+
+
+
+def osm_place(tags, lat, lng, osm_id=""):
+    if not keep(tags):
+        return None
+    kind = kind_of(tags)
+    if kind is None:
+        return None
+    ar, en, alts = names(tags)
+    if not ar and not en:
+        return None
+    try:
+        pop = int(re.sub(r"[^\d]", "", tags.get("population", "")) or 0)
+    except ValueError:
+        pop = 0
+    return {"ar": ar, "en": en, "alt": alts, "lat": lat, "lng": lng, "kind": kind,
+            "wd": tags.get("wikidata", ""), "pop": pop, "src": {"osm"}, "id": osm_id}
+
+
 def read_osm(pbf):
     import osmium  # noqa: PLC0415
     from shapely import wkb  # noqa: PLC0415
@@ -120,56 +172,11 @@ def read_osm(pbf):
     wkbf = osmium.geom.WKBFactory()
     places, govs = [], []
 
-    def names(tags):
-        name = (tags.get("name") or "").strip()
-        ar = (tags.get("name:ar") or "").strip()
-        en = (tags.get("name:en") or "").strip()
-        if not ar and ARABIC.search(name):
-            ar = name
-        if not en and name and not ARABIC.search(name):
-            en = name
-        alts = []
-        for k in ("alt_name", "alt_name:ar", "alt_name:en", "old_name", "old_name:ar", "official_name",
-                  "official_name:ar", "official_name:en", "short_name", "short_name:ar", "loc_name",
-                  "loc_name:ar", "name:ku", "name:ckb", "name:kmr", "name:tr", "brand", "brand:ar",
-                  "brand:en", "operator", "int_name"):
-            for v in (tags.get(k) or "").split(";"):
-                v = v.strip()
-                if v and v not in (ar, en) and v not in alts:
-                    alts.append(v)
-        if name and name not in (ar, en) and name not in alts:
-            alts.append(name)
-        return ar, en, alts
-
-    def kind_of(tags):
-        for k in KIND_KEYS:
-            if k in tags:
-                v = tags[k]
-                if k == "highway" and v not in ROAD_TYPES and v not in ("bus_stop", "services", "rest_area"):
-                    return None
-                return k if v == "yes" else f"{k}={v}"
-        return ""
-
-    def keep(tags):
-        return "name" in tags or "name:ar" in tags or "name:en" in tags
-
     class H(osmium.SimpleHandler):
         def add(self, tags, lat, lng, osm_id):
-            if not keep(tags):
-                return
-            kind = kind_of(tags)
-            if kind is None:
-                return
-            ar, en, alts = names(tags)
-            if not ar and not en:
-                return
-            pop = 0
-            try:
-                pop = int(re.sub(r"[^\d]", "", tags.get("population", "")) or 0)
-            except ValueError:
-                pop = 0
-            places.append({"ar": ar, "en": en, "alt": alts, "lat": lat, "lng": lng, "kind": kind,
-                           "wd": tags.get("wikidata", ""), "pop": pop, "src": {"osm"}, "id": osm_id})
+            p = osm_place(tags, lat, lng, osm_id)
+            if p:
+                places.append(p)
 
         def node(self, n):
             if n.tags and keep(n.tags) and n.location.valid():
@@ -242,6 +249,99 @@ def read_osm(pbf):
             near.append((p["lat"], p["lng"]))
         out.append(p)
     print(f"OpenStreetMap: {len(out)} places, {len(govs)} governorate outlines")
+    return out, govs
+
+
+# ============================================================ OpenStreetMap via Overpass (fallback)
+
+OVERPASS = ["https://overpass-api.de/api/interpreter",
+            "https://overpass.kumi.systems/api/interpreter",
+            "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+            "https://overpass.private.coffee/api/interpreter"]
+
+
+def overpass(query, timeout=900):
+    data = urllib.parse.urlencode({"data": query}).encode()
+    for attempt in range(3):
+        for url in OVERPASS:
+            raw = fetch(url, timeout=timeout + 60, data=data, tries=1)
+            if raw:
+                try:
+                    return json.loads(raw)
+                except ValueError:
+                    pass
+        time.sleep(30)
+    return None
+
+
+def read_overpass():
+    """Same result as read_osm(), downloaded in tiles from the Overpass API."""
+    from shapely.geometry import LineString  # noqa: PLC0415
+    from shapely.ops import polygonize, unary_union  # noqa: PLC0415
+
+    places, seen = [], set()
+    step = 1.0
+    lat = S
+    while lat < N:
+        lng = W
+        while lng < E:
+            bbox = f"{lat:.2f},{lng:.2f},{min(N, lat + step):.2f},{min(E, lng + step):.2f}"
+            q = f"""[out:json][timeout:900][maxsize:1073741824][bbox:{bbox}];
+                (node["name"]; way["name"]; relation["name"]["type"="multipolygon"];
+                 node["name:ar"]; way["name:ar"];);
+                out center tags;"""
+            res = overpass(q)
+            n = 0
+            for el in (res or {}).get("elements", []):
+                key = (el["type"], el["id"])
+                if key in seen:
+                    continue
+                seen.add(key)
+                t = el.get("tags", {})
+                if "boundary" in t and "place" not in t:
+                    continue
+                if el["type"] == "node":
+                    la, lo = el.get("lat"), el.get("lon")
+                else:
+                    c = el.get("center") or {}
+                    la, lo = c.get("lat"), c.get("lon")
+                if la is None:
+                    continue
+                p = osm_place(t, la, lo)
+                if p:
+                    places.append(p)
+                    n += 1
+            print(f"  Overpass tile {bbox}: {n} places" + ("" if res else " (FAILED)"))
+            lng += step
+        lat += step
+    # Long streets come once per way here; drop same-name pieces within 700 m.
+    out, near = [], {}
+    for p in places:
+        if p["kind"].startswith("highway="):
+            k = norm(p["ar"] or p["en"])
+            lst = near.setdefault(k, [])
+            if any(km(q[0], q[1], p["lat"], p["lng"]) < 0.7 for q in lst):
+                continue
+            lst.append((p["lat"], p["lng"]))
+        out.append(p)
+
+    govs = []
+    res = overpass("""[out:json][timeout:600];
+        relation["boundary"="administrative"]["admin_level"="4"]["ISO3166-2"~"^IQ-"];
+        out tags geom;""")
+    for rel in (res or {}).get("elements", []):
+        lines = []
+        for m in rel.get("members", []):
+            if m.get("type") == "way" and m.get("role") in ("outer", "") and m.get("geometry"):
+                pts = [(g["lon"], g["lat"]) for g in m["geometry"]]
+                if len(pts) > 1:
+                    lines.append(LineString(pts))
+        polys = list(polygonize(unary_union(lines))) if lines else []
+        if polys:
+            t = rel.get("tags", {})
+            govs.append({"ar": t.get("name:ar") or t.get("name", ""), "en": t.get("name:en", ""),
+                         "geom": unary_union(polys)})
+    print(f"OpenStreetMap (Overpass): {len(out)} places, {len(govs)} governorate outlines")
     return out, govs
 
 
@@ -631,13 +731,13 @@ def main():
     ap.add_argument("--no-download", action="store_true", help="only OSM file, no other sources")
     a = ap.parse_args()
     pbf = pathlib.Path(a.pbf)
-    if not pbf.exists():
-        print("Downloading Iraq from Geofabrik…")
-        data = fetch("https://download.geofabrik.de/asia/iraq-latest.osm.pbf", timeout=900)
-        if not data:
-            sys.exit("Could not download the OpenStreetMap extract")
-        pbf.write_bytes(data)
-    osm, govs = read_osm(pbf)
+    if pbf.exists() and pbf.stat().st_size > 1_000_000:
+        osm, govs = read_osm(pbf)
+    else:
+        print("No OpenStreetMap file: reading Iraq through the Overpass API")
+        osm, govs = read_overpass()
+    if len(osm) < 1000:
+        sys.exit("Too few OpenStreetMap places, not publishing")
     extra = [] if a.no_download else [overture(), geonames()]
     wd = {} if a.no_download else wikidata()
     places = merge([osm] + extra, wd)
