@@ -643,7 +643,8 @@ def _names_from_record(rec):
         kl = k.lower()
         if not ("name" in kl or kl.endswith(("_ar", "_en", "arabic", "english")) or kl in ("ar", "en")):
             continue
-        if any(w in kl for w in ("adm", "gov", "dist", "prov", "pcode", "type", "source", "ref")):
+        if re.match(r"^(a|adm|admin)_?\d", kl) or any(
+                w in kl for w in ("adm", "gov", "dist", "prov", "pcode", "type", "source", "ref")):
             continue
         v = str(rec.get(k) or "").strip()
         if not v or v.lower() in ("none", "null", "nan"):
