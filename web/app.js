@@ -3,7 +3,7 @@
   'use strict';
   const CFG = window.WADDINI || {};
   const TOKEN = CFG.token || '';
-  const BBOX = [44.10, 33.12, 44.65, 33.55]; // Baghdad
+  const BBOX = [38.79, 29.06, 48.80, 37.39]; // Iraq
   const HOME = [44.3661, 33.3152];
   const $ = (id) => document.getElementById(id);
 
@@ -193,6 +193,7 @@
   function onPos(p) {
     const c = p.coords;
     const here = { lng: c.longitude, lat: c.latitude, speed: c.speed ?? 0, heading: c.heading, acc: c.accuracy };
+    if (!pos) placesAround(here.lng, here.lat);
     if (prevPos && dist([prevPos.lng, prevPos.lat], [here.lng, here.lat]) > 6) {
       const b = bearing([prevPos.lng, prevPos.lat], [here.lng, here.lat]);
       const target = here.speed > 2 && here.heading != null && !isNaN(here.heading) ? here.heading : b;
@@ -327,7 +328,7 @@
   }
   // Every distinct word in the index is scored once per typed word, so a
   // search stays fast even with typo tolerance over ~65k places.
-  let vocab = [], vocabLoose = [];
+  const vocab = [], vocabLoose = [];
   function scoresFor(w, fuzzy) {
     const m = new Map();
     const maxT = w.length >= 7 ? 2 : w.length >= 4 ? 1 : 0;
@@ -336,24 +337,75 @@
     return m;
   }
   const best = (m, tokens) => { let b = 0; for (const t of tokens) { const v = m.get(t); if (v > b) b = v; } return b; };
-  let places = [];
-  fetch('places.json').then((r) => (r.ok ? r.json() : [])).then((d) => {
-    places = (Array.isArray(d) ? d : d.places || []).map((p) => {
-      const o = Array.isArray(p) ? { ar: p[0] || '', en: p[1] || '', lat: p[2], lng: p[3], kind: p[4] || '', alt: p[5] || '', area: p[6] || '' } : p;
+  const places = [];
+  // Places of all Iraq: important places everywhere (national.json) plus the
+  // full list of the governorate you are in, loaded when needed.
+  const GOV_AR = { baghdad: 'بغداد', basra: 'البصرة', nineveh: 'نينوى', erbil: 'أربيل', sulaymaniyah: 'السليمانية',
+    duhok: 'دهوك', kirkuk: 'كركوك', anbar: 'الأنبار', babil: 'بابل', karbala: 'كربلاء', najaf: 'النجف', diyala: 'ديالى',
+    saladin: 'صلاح الدين', wasit: 'واسط', qadisiyah: 'الديوانية', 'dhi-qar': 'ذي قار', maysan: 'ميسان',
+    muthanna: 'المثنى', halabja: 'حلبجة' };
+  const placeKeys = new Set();
+  const vocabSet = new Set();
+  const loadedGovs = new Set();
+  let govList = [];
+  function addPlaces(rows) {
+    for (const p of rows) {
+      const o = Array.isArray(p)
+        ? { ar: p[0] || '', en: p[1] || '', lat: p[2], lng: p[3], kind: p[4] || '', alt: p[5] || '', area: p[6] || '', gov: p[7] || '', rank: p[8] || 0 }
+        : p;
+      const key = `${o.ar}|${o.en}|${(+o.lat).toFixed(3)}|${(+o.lng).toFixed(3)}`;
+      if (placeKeys.has(key)) continue;
+      placeKeys.add(key);
       const n = nameToks(norm(`${o.ar} ${o.en} ${o.alt}`));
       const v = o.kind.includes('=') ? o.kind.split('=').pop() : o.kind;
       const label = KIND_LABEL[v] || (o.kind.startsWith('highway') ? 'شارع' : '');
       let english = '';
       const lt = [];
       for (const t of n) { if (AR_EN[t]) english += ' ' + AR_EN[t]; if (!isLatin(t)) { const k = arSkel(t); if (k.length >= 2) lt.push(k); } }
-      const extra = toks(norm(`${label} ${KIND_SYN[v] || ''} ${o.kind.replace(/[=_]/g, ' ')} ${o.area}${english}`));
-      return { ...o, n, extra, lt, wc: toks(norm(`${o.ar || o.en}`)).length || 1 };
-    });
-    const set = new Set();
-    for (const p of places) { for (const t of p.n) set.add(t); for (const t of p.extra) set.add(t); for (const t of p.lt) set.add(t); }
-    vocab = [...set];
-    vocabLoose = vocab.map((t) => t.replace(/[ظذثصطقگچعء]/g, (c) => LOOSE[c]));
-  }).catch(() => {});
+      const extra = toks(norm(`${label} ${KIND_SYN[v] || ''} ${o.kind.replace(/[=_]/g, ' ')} ${o.area} ${GOV_AR[o.gov] || ''}${english}`));
+      const e = { ...o, n, extra, lt, wc: toks(norm(`${o.ar || o.en}`)).length || 1 };
+      places.push(e);
+      for (const t of n) if (!vocabSet.has(t)) { vocabSet.add(t); vocab.push(t); vocabLoose.push(t.replace(/[ظذثصطقگچعء]/g, (c) => LOOSE[c])); }
+      for (const t of extra) if (!vocabSet.has(t)) { vocabSet.add(t); vocab.push(t); vocabLoose.push(t.replace(/[ظذثصطقگچعء]/g, (c) => LOOSE[c])); }
+      for (const t of lt) if (!vocabSet.has(t)) { vocabSet.add(t); vocab.push(t); vocabLoose.push(t); }
+    }
+  }
+  const getJSON = (u) => fetch(u).then((r) => (r.ok ? r.json() : Promise.reject(new Error(u))));
+  function inRing(lng, lat, ring) {
+    let inside = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [xi, yi] = ring[i], [xj, yj] = ring[j];
+      if ((yi > lat) !== (yj > lat) && lng < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
+  }
+  function govAt(lng, lat) {
+    for (const g of govList) {
+      const o = g.outline;
+      if (!o) continue;
+      const polys = o.type === 'Polygon' ? [o.coordinates] : o.coordinates;
+      for (const poly of polys) {
+        let inside = false;
+        for (const ring of poly) if (inRing(lng, lat, ring)) inside = !inside;
+        if (inside) return g.slug;
+      }
+    }
+    return null;
+  }
+  function loadGov(slug) {
+    if (!slug || loadedGovs.has(slug)) return;
+    loadedGovs.add(slug);
+    getJSON(`places/gov-${slug}.json`).then(addPlaces).catch(() => loadedGovs.delete(slug));
+  }
+  // Called on every GPS fix: loads the governorate you are driving in.
+  function placesAround(lng, lat) {
+    if (govList.length) loadGov(govAt(lng, lat));
+  }
+  getJSON('places/governorates.json').then((d) => {
+    govList = d.governorates || [];
+    loadGov(pos ? govAt(pos.lng, pos.lat) || 'baghdad' : 'baghdad');
+    return getJSON('places/national.json').then(addPlaces);
+  }).catch(() => getJSON('places.json').then((d) => addPlaces(Array.isArray(d) ? d : d.places || [])).catch(() => {}));
 
   function runSearch(words, near, limit, fuzzy, nearest) {
     const needed = words.length <= 1 ? 1 : Math.ceil(words.length * 0.6);
@@ -386,6 +438,7 @@
       if (p.kind.startsWith('place=')) score += 2;
       score -= p.wc * 0.4; // prefer short, precise names
       if (near) score -= dist2(near, p) / (nearest ? 600 : 4000);
+      score += (p.rank || 0) / 10; // well-known places first
       out.push([score, p]);
     }
     out.sort((a, b) => b[0] - a[0]);
@@ -415,7 +468,7 @@
     if (r.length < 4) r = runSearch(words, near, 8, true, nearest);
     return r.map((p) => ({
       name: lang === 'ar' ? p.ar || p.en : p.en || p.ar,
-      addr: [KIND_LABEL[(p.kind.split('=').pop())] || '', p.area].filter(Boolean).join(' · '),
+      addr: [KIND_LABEL[(p.kind.split('=').pop())] || '', p.area, GOV_AR[p.gov] || ''].filter(Boolean).join(' · '),
       lng: p.lng, lat: p.lat,
     }));
   }
