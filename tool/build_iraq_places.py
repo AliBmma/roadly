@@ -1,0 +1,650 @@
+#!/usr/bin/env python3
+"""Builds Waddini's own place index for the whole of Iraq from open data.
+
+Sources (all open licences, credited in the app):
+  - OpenStreetMap, Iraq extract from Geofabrik (ODbL)
+  - Overture Maps places (CDLA-Permissive-2.0)
+  - GeoNames IQ dump (CC BY 4.0)
+  - Wikidata (CC0): extra names and how well known a place is
+
+What makes it better than a plain dump:
+  - places from several sources are merged into one entry, with all their
+    names (Arabic, English, Kurdish, old and local names) kept for search
+  - every place gets its governorate and neighbourhood / town
+  - an importance score (city > town > village, Wikipedia links, number of
+    sources, Overture confidence) so well-known places come first
+  - Overture categories are mapped to the same kinds as OpenStreetMap, so
+    "مطعم", "مستشفى", "بنزينخانة" find places from every source
+  - long streets are kept once per ~1 km so searching a street still lands
+    near the right part of it
+
+Output (dist-places/):
+  gov-<slug>.json   one file per governorate: [ar, en, lat, lng, kind, alt, area, gov, rank]
+  national.json     cities, towns, villages and important places in all of Iraq
+  governorates.json governorate names, outlines (simplified) and file sizes
+  iraq-places.csv   everything, opens in Excel
+Every source is optional: if one fails, the others are still used.
+
+Usage: build_iraq_places.py [--pbf iraq.osm.pbf] [--out dist-places] [--no-download]
+"""
+import argparse
+import csv
+import io
+import json
+import math
+import pathlib
+import re
+import subprocess
+import sys
+import time
+import urllib.parse
+import urllib.request
+import zipfile
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+UA = {"User-Agent": "Waddini-places-build/2.0 (https://www.aicelliq.com/waddini)"}
+W, S, E, N = 38.79, 29.06, 48.80, 37.39  # Iraq
+ARABIC = re.compile(r"[؀-ۿ]")
+
+KIND_KEYS = ["amenity", "shop", "tourism", "leisure", "office", "healthcare", "historic",
+             "place", "public_transport", "railway", "aeroway", "craft", "man_made",
+             "landuse", "natural", "waterway", "building", "highway"]
+PLACE_TYPES = {"city", "town", "village", "hamlet", "suburb", "neighbourhood", "quarter",
+               "isolated_dwelling", "locality", "island", "borough"}
+ROAD_TYPES = {"motorway", "trunk", "primary", "secondary", "tertiary", "unclassified",
+              "residential", "living_street", "service", "pedestrian", "road",
+              "motorway_link", "trunk_link", "primary_link", "secondary_link"}
+
+# Arabic and English names of the 19 governorates (for files and labels).
+GOVS = {
+    "baghdad": ("بغداد", "Baghdad"), "basra": ("البصرة", "Basra"), "nineveh": ("نينوى", "Nineveh"),
+    "erbil": ("أربيل", "Erbil"), "sulaymaniyah": ("السليمانية", "Sulaymaniyah"),
+    "duhok": ("دهوك", "Duhok"), "kirkuk": ("كركوك", "Kirkuk"), "anbar": ("الأنبار", "Anbar"),
+    "babil": ("بابل", "Babil"), "karbala": ("كربلاء", "Karbala"), "najaf": ("النجف", "Najaf"),
+    "diyala": ("ديالى", "Diyala"), "saladin": ("صلاح الدين", "Saladin"), "wasit": ("واسط", "Wasit"),
+    "qadisiyah": ("الديوانية", "Al-Qadisiyah"), "dhi-qar": ("ذي قار", "Dhi Qar"),
+    "maysan": ("ميسان", "Maysan"), "muthanna": ("المثنى", "Muthanna"),
+    "halabja": ("حلبجة", "Halabja"),
+}
+
+
+def gov_slug(name_ar, name_en):
+    """Matches an OSM boundary name to one of GOVS."""
+    s = f"{name_ar} {name_en}".lower()
+    tests = [("baghdad", "بغداد"), ("basra", "بصر"), ("nineveh", "نينو"), ("ninawa", "نينو"),
+             ("erbil", "اربيل"), ("erbil", "أربيل"), ("arbil", "اربيل"), ("sulaym", "سليمان"),
+             ("duhok", "دهوك"), ("dohuk", "دهوك"), ("kirkuk", "كركوك"), ("anbar", "انبار"),
+             ("anbar", "أنبار"), ("babil", "بابل"), ("babylon", "بابل"), ("karbala", "كربلاء"),
+             ("najaf", "نجف"), ("diyala", "ديالى"), ("salah", "صلاح"), ("saladin", "صلاح"),
+             ("wasit", "واسط"), ("qadis", "قادسي"), ("diwaniya", "ديواني"), ("dhi qar", "ذي قار"),
+             ("thi qar", "ذي قار"), ("maysan", "ميسان"), ("muthanna", "مثنى"), ("halabja", "حلبج")]
+    slug_of = {"ninawa": "nineveh", "arbil": "erbil", "sulaym": "sulaymaniyah", "dohuk": "duhok",
+               "babylon": "babil", "salah": "saladin", "qadis": "qadisiyah", "diwaniya": "qadisiyah",
+               "dhi qar": "dhi-qar", "thi qar": "dhi-qar"}
+    for en, ar in tests:
+        if en in s or ar in s:
+            return slug_of.get(en, en)
+    return None
+
+
+def norm(s: str) -> str:
+    s = (s or "").lower()
+    s = re.sub(r"[ً-ٰٟـ]", "", s)
+    s = re.sub("[أإآٱ]", "ا", s).replace("ة", "ه").replace("ى", "ي").replace("ئ", "ي").replace("ؤ", "و")
+    s = re.sub(r"(^|\s)ال", r"\1", s)
+    return re.sub(r"\s+", " ", re.sub(r"[^\w\s]", " ", s)).strip()
+
+
+def km(a_lat, a_lng, b_lat, b_lng):
+    return math.hypot((a_lat - b_lat) * 111.0, (a_lng - b_lng) * 111.0 * math.cos(math.radians(a_lat)))
+
+
+def fetch(url, timeout=600, data=None, headers=None, tries=3):
+    for i in range(tries):
+        try:
+            req = urllib.request.Request(url, data=data, headers={**UA, **(headers or {})})
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return r.read()
+        except Exception as e:  # noqa: BLE001
+            print(f"  {url[:90]} failed ({e}), try {i + 1}", file=sys.stderr)
+            time.sleep(10 * (i + 1))
+    return None
+
+
+# ============================================================ OpenStreetMap
+
+def read_osm(pbf):
+    import osmium  # noqa: PLC0415
+    from shapely import wkb  # noqa: PLC0415
+
+    wkbf = osmium.geom.WKBFactory()
+    places, govs = [], []
+
+    def names(tags):
+        name = (tags.get("name") or "").strip()
+        ar = (tags.get("name:ar") or "").strip()
+        en = (tags.get("name:en") or "").strip()
+        if not ar and ARABIC.search(name):
+            ar = name
+        if not en and name and not ARABIC.search(name):
+            en = name
+        alts = []
+        for k in ("alt_name", "alt_name:ar", "alt_name:en", "old_name", "old_name:ar", "official_name",
+                  "official_name:ar", "official_name:en", "short_name", "short_name:ar", "loc_name",
+                  "loc_name:ar", "name:ku", "name:ckb", "name:kmr", "name:tr", "brand", "brand:ar",
+                  "brand:en", "operator", "int_name"):
+            for v in (tags.get(k) or "").split(";"):
+                v = v.strip()
+                if v and v not in (ar, en) and v not in alts:
+                    alts.append(v)
+        if name and name not in (ar, en) and name not in alts:
+            alts.append(name)
+        return ar, en, alts
+
+    def kind_of(tags):
+        for k in KIND_KEYS:
+            if k in tags:
+                v = tags[k]
+                if k == "highway" and v not in ROAD_TYPES and v not in ("bus_stop", "services", "rest_area"):
+                    return None
+                return k if v == "yes" else f"{k}={v}"
+        return ""
+
+    def keep(tags):
+        return "name" in tags or "name:ar" in tags or "name:en" in tags
+
+    class H(osmium.SimpleHandler):
+        def add(self, tags, lat, lng, osm_id):
+            if not keep(tags):
+                return
+            kind = kind_of(tags)
+            if kind is None:
+                return
+            ar, en, alts = names(tags)
+            if not ar and not en:
+                return
+            pop = 0
+            try:
+                pop = int(re.sub(r"[^\d]", "", tags.get("population", "")) or 0)
+            except ValueError:
+                pop = 0
+            places.append({"ar": ar, "en": en, "alt": alts, "lat": lat, "lng": lng, "kind": kind,
+                           "wd": tags.get("wikidata", ""), "pop": pop, "src": {"osm"}, "id": osm_id})
+
+        def node(self, n):
+            if n.tags and keep(n.tags) and n.location.valid():
+                self.add(dict(n.tags), n.location.lat, n.location.lon, f"n{n.id}")
+
+        def way(self, w):
+            if not w.tags or not keep(w.tags):
+                return
+            try:
+                pts = [(nd.lat, nd.lon) for nd in w.nodes if nd.location.valid()]
+            except Exception:  # noqa: BLE001
+                return
+            if not pts:
+                return
+            tags = dict(w.tags)
+            if tags.get("highway") in ROAD_TYPES:
+                # One entry per ~1 km of a street, on the street itself.
+                total = path_len(pts)
+                if total < 1.0:
+                    m = pts[len(pts) // 2]
+                    self.add(tags, m[0], m[1], f"w{w.id}")
+                    return
+                done, mark = 0.0, 0.5
+                for i in range(len(pts) - 1):
+                    seg = km(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1])
+                    while seg > 0 and done + seg >= mark:
+                        t = (mark - done) / seg
+                        self.add(tags, pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t,
+                                 pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t, f"w{w.id}")
+                        mark += 1.0
+                    done += seg
+                return
+            if w.is_closed() and len(pts) > 3:
+                return  # closed ways come through area() with a proper centre
+            p = pts[len(pts) // 2]
+            self.add(tags, p[0], p[1], f"w{w.id}")
+
+        def area(self, a):
+            tags = dict(a.tags)
+            if tags.get("boundary") == "administrative" and tags.get("admin_level") == "4":
+                try:
+                    g = wkb.loads(wkbf.create_multipolygon(a), hex=True)
+                    govs.append({"ar": tags.get("name:ar") or tags.get("name", ""),
+                                 "en": tags.get("name:en") or "", "geom": g})
+                except Exception as e:  # noqa: BLE001
+                    print("  boundary failed", e, file=sys.stderr)
+                return
+            if not keep(tags) or tags.get("boundary") or tags.get("highway"):
+                return
+            try:
+                g = wkb.loads(wkbf.create_multipolygon(a), hex=True)
+                c = g.representative_point()
+            except Exception:  # noqa: BLE001
+                return
+            self.add(tags, c.y, c.x, ("w" if a.from_way() else "r") + str(a.orig_id()))
+
+    def path_len(pts):
+        return sum(km(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]) for i in range(len(pts) - 1))
+
+    print("Reading OpenStreetMap…")
+    H().apply_file(str(pbf), locations=True, idx="flex_mem")
+    # Long streets were added once per ~1 km; drop pieces closer than 700 m.
+    out, seen = [], {}
+    for p in places:
+        if p["kind"].startswith("highway="):
+            k = norm(p["ar"] or p["en"])
+            near = seen.setdefault(k, [])
+            if any(km(q[0], q[1], p["lat"], p["lng"]) < 0.7 for q in near):
+                continue
+            near.append((p["lat"], p["lng"]))
+        out.append(p)
+    print(f"OpenStreetMap: {len(out)} places, {len(govs)} governorate outlines")
+    return out, govs
+
+
+# ============================================================ Overture
+
+# Overture category words -> OpenStreetMap-style kind used by the app.
+OVERTURE_KINDS = [
+    ("hospital", "amenity=hospital"), ("clinic", "amenity=clinic"), ("dentist", "amenity=dentist"),
+    ("doctor", "amenity=doctors"), ("medical", "amenity=clinic"), ("pharmacy", "amenity=pharmacy"),
+    ("drugstore", "amenity=pharmacy"), ("gas_station", "amenity=fuel"), ("fuel", "amenity=fuel"),
+    ("ev_charging", "amenity=charging_station"), ("fast_food", "amenity=fast_food"),
+    ("burger", "amenity=fast_food"), ("pizza", "amenity=fast_food"), ("sandwich", "amenity=fast_food"),
+    ("shawarma", "amenity=fast_food"), ("restaurant", "amenity=restaurant"),
+    ("coffee", "amenity=cafe"), ("cafe", "amenity=cafe"), ("tea_room", "amenity=cafe"),
+    ("bakery", "shop=bakery"), ("dessert", "shop=pastry"), ("ice_cream", "amenity=ice_cream"),
+    ("supermarket", "shop=supermarket"), ("grocery", "shop=supermarket"),
+    ("convenience", "shop=convenience"), ("shopping_center", "shop=mall"), ("mall", "shop=mall"),
+    ("bank", "amenity=bank"), ("atm", "amenity=atm"), ("money_transfer", "amenity=bureau_de_change"),
+    ("hotel", "tourism=hotel"), ("motel", "tourism=motel"), ("resort", "tourism=hotel"),
+    ("mosque", "amenity=place_of_worship"), ("church", "amenity=place_of_worship"),
+    ("religious", "amenity=place_of_worship"), ("university", "amenity=university"),
+    ("college", "amenity=college"), ("school", "amenity=school"), ("kindergarten", "amenity=kindergarten"),
+    ("preschool", "amenity=kindergarten"), ("park", "leisure=park"), ("gym", "leisure=fitness_centre"),
+    ("fitness", "leisure=fitness_centre"), ("stadium", "leisure=stadium"), ("museum", "tourism=museum"),
+    ("airport", "aeroway=aerodrome"), ("bus_station", "amenity=bus_station"),
+    ("police", "amenity=police"), ("fire_station", "amenity=fire_station"),
+    ("embassy", "office=diplomatic"), ("government", "office=government"),
+    ("car_dealer", "shop=car"), ("auto_repair", "shop=car_repair"), ("car_wash", "amenity=car_wash"),
+    ("tire", "shop=tyres"), ("mobile_phone", "shop=mobile_phone"), ("electronics", "shop=electronics"),
+    ("clothing", "shop=clothes"), ("fashion", "shop=clothes"), ("shoe", "shop=shoes"),
+    ("jewelry", "shop=jewelry"), ("furniture", "shop=furniture"), ("hardware", "shop=hardware"),
+    ("beauty_salon", "shop=beauty"), ("barber", "shop=hairdresser"), ("hair", "shop=hairdresser"),
+    ("optician", "shop=optician"), ("book", "shop=books"), ("florist", "shop=florist"),
+    ("laundry", "shop=laundry"), ("parking", "amenity=parking"), ("cinema", "amenity=cinema"),
+    ("travel", "shop=travel_agency"), ("real_estate", "office=estate_agent"),
+    ("lawyer", "office=lawyer"), ("company", "office=company"), ("office", "office=company"),
+    ("store", "shop=yes"), ("shop", "shop=yes"),
+]
+
+
+def overture_kind(cat):
+    c = (cat or "").lower()
+    for word, kind in OVERTURE_KINDS:
+        if word in c:
+            return kind
+    return f"overture={c}" if c else ""
+
+
+def overture():
+    try:
+        import duckdb  # noqa: PLC0415
+        ls = subprocess.run(["aws", "s3", "ls", "s3://overturemaps-us-west-2/release/", "--no-sign-request"],
+                            capture_output=True, text=True, timeout=120).stdout
+        versions = sorted(re.findall(r"PRE (\d{4}-\d{2}-\d{2}[^/]*)/", ls))
+        if not versions:
+            print("Overture: no release found", file=sys.stderr)
+            return []
+        ver = versions[-1]
+        print(f"Overture release {ver}")
+        con = duckdb.connect()
+        con.execute("INSTALL httpfs; LOAD httpfs; SET s3_region='us-west-2';")
+        cur = con.execute(f"""
+            SELECT * EXCLUDE (geometry)
+            FROM read_parquet('s3://overturemaps-us-west-2/release/{ver}/theme=places/type=place/*',
+                              hive_partitioning=1, union_by_name=true)
+            WHERE bbox.xmin BETWEEN {W} AND {E} AND bbox.ymin BETWEEN {S} AND {N}
+        """)
+        cols = [d[0] for d in cur.description]
+        out = []
+        while True:
+            rows = cur.fetchmany(20000)
+            if not rows:
+                break
+            for row in rows:
+                r = dict(zip(cols, row))
+                names = r.get("names") or {}
+                bbox = r.get("bbox") or {}
+                try:
+                    lat = (bbox["ymin"] + bbox["ymax"]) / 2
+                    lng = (bbox["xmin"] + bbox["xmax"]) / 2
+                except Exception:  # noqa: BLE001
+                    continue
+                primary = names.get("primary") or ""
+                common = names.get("common") or {}
+                if isinstance(common, list):
+                    common = {c.get("key"): c.get("value") for c in common if isinstance(c, dict)}
+                elif not isinstance(common, dict):
+                    common = {}
+                ar = common.get("ar") or (primary if ARABIC.search(primary) else "")
+                en = common.get("en") or ("" if ARABIC.search(primary) else primary)
+                if not ar and not en:
+                    continue
+                cat = ""
+                for key in ("basic_category", "categories", "taxonomy"):
+                    v = r.get(key)
+                    if isinstance(v, str) and v:
+                        cat = v
+                        break
+                    if isinstance(v, dict) and (v.get("primary") or v.get("category")):
+                        cat = v.get("primary") or v.get("category")
+                        break
+                conf = r.get("confidence")
+                conf = float(conf) if conf is not None else 0.5
+                if conf < 0.45:
+                    continue
+                alts = [v for k, v in common.items() if v and v not in (ar, en)][:4]
+                out.append({"ar": ar, "en": en, "alt": alts, "lat": lat, "lng": lng,
+                            "kind": overture_kind(cat), "wd": "", "pop": 0, "conf": conf,
+                            "src": {"overture"}})
+        print(f"Overture: {len(out)} places")
+        return out
+    except Exception as e:  # noqa: BLE001
+        print(f"Overture failed: {e}", file=sys.stderr)
+        return []
+
+
+# ============================================================ GeoNames
+
+GEONAMES_KINDS = {"PPLC": "place=city", "PPLA": "place=city", "PPLA2": "place=town", "PPLA3": "place=town",
+                  "PPL": "place=village", "PPLX": "place=suburb", "PPLL": "place=hamlet",
+                  "STM": "waterway=river", "LK": "natural=water", "MT": "natural=peak", "HLL": "natural=hill",
+                  "AIRP": "aeroway=aerodrome", "HSP": "amenity=hospital", "SCH": "amenity=school",
+                  "UNIV": "amenity=university", "MSQE": "amenity=place_of_worship", "BDG": "man_made=bridge",
+                  "RUIN": "historic=ruins", "ANS": "historic=archaeological_site", "DAM": "waterway=dam",
+                  "ISL": "place=island", "HTL": "tourism=hotel", "STDM": "leisure=stadium"}
+
+
+def geonames():
+    raw = fetch("https://download.geonames.org/export/dump/IQ.zip", timeout=300)
+    if not raw:
+        return []
+    out = []
+    z = zipfile.ZipFile(io.BytesIO(raw))
+    with z.open("IQ.txt") as f:
+        for line in io.TextIOWrapper(f, encoding="utf-8"):
+            c = line.rstrip("\n").split("\t")
+            if len(c) < 15:
+                continue
+            code = c[7]
+            if c[6] not in ("P", "S", "H", "T", "L", "V") or code in ("ADM1", "ADM2"):
+                continue
+            name, alts = c[1], [a for a in c[3].split(",") if a]
+            ar = next((a for a in alts if ARABIC.search(a)), "") or (name if ARABIC.search(name) else "")
+            en = c[2] or ("" if ARABIC.search(name) else name)
+            more = [a for a in alts if a not in (ar, en) and (ARABIC.search(a) or a.isascii())][:5]
+            out.append({"ar": ar, "en": en, "alt": more, "lat": float(c[4]), "lng": float(c[5]),
+                        "kind": GEONAMES_KINDS.get(code, f"geonames={c[6]}.{code}"), "wd": "",
+                        "pop": int(c[14] or 0), "src": {"geonames"}})
+    print(f"GeoNames: {len(out)} places")
+    return out
+
+
+# ============================================================ Wikidata
+
+def wikidata():
+    """Arabic / English / Kurdish labels and Wikipedia link counts for places in Iraq."""
+    q = """
+    SELECT ?item ?coord ?ar ?en ?ckb ?links WHERE {
+      ?item wdt:P17 wd:Q796; wdt:P625 ?coord; wikibase:sitelinks ?links.
+      OPTIONAL { ?item rdfs:label ?ar FILTER(LANG(?ar)="ar") }
+      OPTIONAL { ?item rdfs:label ?en FILTER(LANG(?en)="en") }
+      OPTIONAL { ?item rdfs:label ?ckb FILTER(LANG(?ckb)="ckb") }
+    }"""
+    raw = fetch("https://query.wikidata.org/sparql?" + urllib.parse.urlencode({"query": q}),
+                timeout=300, headers={"Accept": "application/sparql-results+json"})
+    if not raw:
+        return {}
+    out = {}
+    for b in json.loads(raw)["results"]["bindings"]:
+        qid = b["item"]["value"].rsplit("/", 1)[-1]
+        m = re.match(r"Point\(([-\d.]+) ([-\d.]+)\)", b["coord"]["value"])
+        if not m:
+            continue
+        out[qid] = {"ar": b.get("ar", {}).get("value", ""), "en": b.get("en", {}).get("value", ""),
+                    "ckb": b.get("ckb", {}).get("value", ""), "links": int(b["links"]["value"]),
+                    "lng": float(m.group(1)), "lat": float(m.group(2))}
+    print(f"Wikidata: {len(out)} items")
+    return out
+
+
+# ============================================================ merge
+
+PLACE_RANK = {"place=city": 60, "place=town": 40, "place=suburb": 25, "place=village": 18,
+              "place=neighbourhood": 15, "place=quarter": 15, "place=hamlet": 8, "aeroway=aerodrome": 45,
+              "amenity=university": 25, "amenity=hospital": 25, "shop=mall": 22, "highway=motorway": 20,
+              "highway=trunk": 18, "highway=primary": 14, "highway=secondary": 8, "tourism=museum": 15,
+              "historic=archaeological_site": 12, "leisure=stadium": 15, "amenity=place_of_worship": 6}
+
+
+def merge(groups, wd):
+    """Merges the same place coming from several sources (same name within ~150 m)."""
+    grid, merged, by_name = {}, [], {}
+
+    def cell(lat, lng):
+        return int(lat * 400), int(lng * 400)
+
+    def find(p):
+        keys = {norm(n) for n in [p["ar"], p["en"]] + p["alt"] if n}
+        keys.discard("")
+        if p["kind"].startswith("place="):
+            # Towns and areas: the same name within 3 km is the same place.
+            for k in keys:
+                for q in by_name.get(k, ()):
+                    if km(q["lat"], q["lng"], p["lat"], p["lng"]) < 3.0:
+                        return q
+            return None
+        cx, cy = cell(p["lat"], p["lng"])
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for q in grid.get((cx + dx, cy + dy), ()):
+                    if keys & q["_keys"] and km(q["lat"], q["lng"], p["lat"], p["lng"]) < 0.15:
+                        return q
+        return None
+
+    for group in groups:
+        for p in group:
+            q = None if p["kind"].startswith("highway=") else find(p)
+            if q is None:
+                p["_keys"] = {norm(n) for n in [p["ar"], p["en"]] + p["alt"] if n}
+                p.setdefault("conf", None)
+                grid.setdefault(cell(p["lat"], p["lng"]), []).append(p)
+                if p["kind"].startswith("place="):
+                    for k in p["_keys"]:
+                        by_name.setdefault(k, []).append(p)
+                merged.append(p)
+                continue
+            q["src"] |= p["src"]
+            for k in ("ar", "en"):
+                if not q[k] and p[k]:
+                    q[k] = p[k]
+            for n in [p["ar"], p["en"]] + p["alt"]:
+                if n and n not in (q["ar"], q["en"]) and n not in q["alt"]:
+                    q["alt"].append(n)
+            q["_keys"] |= {norm(n) for n in [p["ar"], p["en"]] + p["alt"] if n}
+            if (not q["kind"] or q["kind"].startswith(("overture=", "geonames="))) and p["kind"]:
+                q["kind"] = p["kind"]
+            q["pop"] = max(q["pop"], p["pop"])
+            if p.get("conf"):
+                q["conf"] = max(q.get("conf") or 0, p["conf"])
+
+    # Wikidata: names + fame for places linked from OSM.
+    for p in merged:
+        w = wd.get(p.get("wd") or "")
+        if not w:
+            continue
+        p["links"] = w["links"]
+        if not p["ar"] and w["ar"]:
+            p["ar"] = w["ar"]
+        if not p["en"] and w["en"]:
+            p["en"] = w["en"]
+        for n in (w["ar"], w["en"], w["ckb"]):
+            if n and n not in (p["ar"], p["en"]) and n not in p["alt"]:
+                p["alt"].append(n)
+
+    for p in merged:
+        r = PLACE_RANK.get(p["kind"], 0)
+        if p["pop"]:
+            r += min(30, int(6 * math.log10(max(10, p["pop"]))) - 6)
+        r += min(25, 4 * int(math.log2(1 + p.get("links", 0))))
+        r += 4 * (len(p["src"]) - 1)
+        if p.get("conf"):
+            r += int((p["conf"] - 0.5) * 10)
+        if p["ar"]:
+            r += 2
+        p["rank"] = max(0, min(99, r))
+    print(f"Merged: {len(merged)} places")
+    return merged
+
+
+def assign_areas(places, govs):
+    from shapely.geometry import Point  # noqa: PLC0415
+    from shapely.prepared import prep  # noqa: PLC0415
+    from shapely.strtree import STRtree  # noqa: PLC0415
+
+    gov_shapes = []
+    for g in govs:
+        slug = gov_slug(g["ar"], g["en"])
+        if slug:
+            gov_shapes.append((slug, g["geom"], prep(g["geom"])))
+    tree = STRtree([g[1] for g in gov_shapes]) if gov_shapes else None
+
+    # Settlements and neighbourhoods label everything around them.
+    radius = {"place=city": 8.0, "place=town": 4.0, "place=suburb": 2.5, "place=neighbourhood": 1.5,
+              "place=quarter": 1.5, "place=village": 2.0, "place=hamlet": 1.0, "place=borough": 3.0}
+    labels = [p for p in places if p["kind"] in radius and (p["ar"] or p["en"])]
+    lgrid = {}
+    for p in labels:
+        lgrid.setdefault((int(p["lat"] * 10), int(p["lng"] * 10)), []).append(p)
+
+    def area_of(lat, lng):
+        best, score = "", 1e9
+        gx, gy = int(lat * 10), int(lng * 10)
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for a in lgrid.get((gx + dx, gy + dy), ()):
+                    d = km(a["lat"], a["lng"], lat, lng)
+                    r = radius[a["kind"]]
+                    if d < r and d / r < score:
+                        best, score = a["ar"] or a["en"], d / r
+        return best
+
+    last = None
+    for i, p in enumerate(places):
+        p["gov"] = ""
+        if tree is not None:
+            pt = Point(p["lng"], p["lat"])
+            if last is not None and last[2].contains(pt):
+                p["gov"] = last[0]
+            else:
+                for idx in tree.query(pt):
+                    g = gov_shapes[int(idx)]
+                    if g[2].contains(pt):
+                        p["gov"], last = g[0], g
+                        break
+        p["area"] = "" if p["kind"] in ("place=city", "place=town") else area_of(p["lat"], p["lng"])
+        if p["area"] in (p["ar"], p["en"]):
+            p["area"] = ""
+        if i % 200000 == 0:
+            print(f"  areas {i}/{len(places)}")
+    return gov_shapes
+
+
+# ============================================================ output
+
+def row(p):
+    alt = " ".join(dict.fromkeys(p["alt"]))[:160]
+    return [p["ar"], p["en"], round(p["lat"], 6), round(p["lng"], 6), p["kind"], alt, p["area"], p["gov"], p["rank"]]
+
+
+NATIONAL_KINDS = {"place=city", "place=town", "place=village", "place=suburb", "aeroway=aerodrome",
+                  "amenity=university", "amenity=hospital", "shop=mall", "tourism=museum",
+                  "historic=archaeological_site", "leisure=stadium", "place=island"}
+
+
+def write(places, gov_shapes, out):
+    out.mkdir(parents=True, exist_ok=True)
+    by_gov = {}
+    for p in places:
+        by_gov.setdefault(p["gov"] or "other", []).append(p)
+    meta = []
+    for slug, items in sorted(by_gov.items()):
+        items.sort(key=lambda p: -p["rank"])
+        f = out / f"gov-{slug}.json"
+        f.write_text(json.dumps([row(p) for p in items], ensure_ascii=False, separators=(",", ":")))
+        shape = next((g[1] for g in gov_shapes if g[0] == slug), None)
+        outline = None
+        if shape is not None:
+            s = shape.simplify(0.02, preserve_topology=True)
+            outline = json.loads(json.dumps(s.__geo_interface__))
+            outline = _round(outline)
+        ar, en = GOVS.get(slug, ("أخرى", "Other"))
+        meta.append({"slug": slug, "ar": ar, "en": en, "count": len(items), "bytes": f.stat().st_size,
+                     "bbox": [round(v, 3) for v in shape.bounds] if shape is not None else None,
+                     "outline": outline})
+        print(f"  {f.name}: {len(items)} places, {f.stat().st_size // 1024} KB")
+    national = [p for p in places if p["kind"] in NATIONAL_KINDS or p["rank"] >= 30]
+    national.sort(key=lambda p: -p["rank"])
+    (out / "national.json").write_text(json.dumps([row(p) for p in national], ensure_ascii=False,
+                                                  separators=(",", ":")))
+    print(f"  national.json: {len(national)} places, {(out / 'national.json').stat().st_size // 1024} KB")
+    (out / "governorates.json").write_text(json.dumps({"version": time.strftime("%Y-%m-%d"),
+                                                       "governorates": meta}, ensure_ascii=False,
+                                                      separators=(",", ":")))
+    with open(out / "iraq-places.csv", "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.writer(f)
+        w.writerow(["name_ar", "name_en", "alt_names", "category", "area", "governorate", "rank",
+                    "latitude", "longitude", "sources"])
+        for p in places:
+            r = row(p)
+            w.writerow([r[0], r[1], r[5], r[4], r[6], r[7], r[8], r[2], r[3], " ".join(sorted(p["src"]))])
+
+
+def _round(o):
+    if isinstance(o, float):
+        return round(o, 4)
+    if isinstance(o, (list, tuple)):
+        return [_round(x) for x in o]
+    if isinstance(o, dict):
+        return {k: _round(v) for k, v in o.items()}
+    return o
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--pbf", default="iraq-latest.osm.pbf")
+    ap.add_argument("--out", default=str(ROOT / "dist-places"))
+    ap.add_argument("--no-download", action="store_true", help="only OSM file, no other sources")
+    a = ap.parse_args()
+    pbf = pathlib.Path(a.pbf)
+    if not pbf.exists():
+        print("Downloading Iraq from Geofabrik…")
+        data = fetch("https://download.geofabrik.de/asia/iraq-latest.osm.pbf", timeout=900)
+        if not data:
+            sys.exit("Could not download the OpenStreetMap extract")
+        pbf.write_bytes(data)
+    osm, govs = read_osm(pbf)
+    extra = [] if a.no_download else [overture(), geonames()]
+    wd = {} if a.no_download else wikidata()
+    places = merge([osm] + extra, wd)
+    gov_shapes = assign_areas(places, govs)
+    write(places, gov_shapes, pathlib.Path(a.out))
+    print("Done")
+
+
+if __name__ == "__main__":
+    main()

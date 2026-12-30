@@ -39,14 +39,34 @@ jobs:
           fi
           python3 tool/patch_android.py
 
-      - name: Download Baghdad places from OpenStreetMap
+      - name: Get Iraq places (Baghdad + national, from the places release)
+        id: iraqplaces
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/pl assets/places
+          gh release download places -p gov-baghdad.json -p national.json -p governorates.json -D /tmp/pl --clobber
+          cp /tmp/pl/gov-baghdad.json assets/places/baghdad.json
+          cp /tmp/pl/national.json assets/places/national.json
+          python3 -c "import json;d=json.load(open('/tmp/pl/governorates.json'));[g.pop('outline',None) for g in d['governorates']];json.dump(d,open('assets/places/governorates.json','w'),ensure_ascii=False)"
+          ls -la assets/places
+
+      - name: Download Baghdad places from OpenStreetMap (fallback)
+        if: steps.iraqplaces.outcome != 'success'
         run: python3 tool/fetch_baghdad_places.py
 
-      - name: Add Overture Maps + GeoNames places
+      - name: Add Overture Maps + GeoNames places (fallback)
+        if: steps.iraqplaces.outcome != 'success'
         continue-on-error: true
         run: |
           python3 -m pip install --quiet duckdb
           python3 tool/merge_open_places.py
+
+      - name: Fresh OpenStreetMap buildings
+        if: steps.iraqplaces.outcome == 'success'
+        continue-on-error: true
+        run: python3 -c "import sys;sys.path.insert(0,'tool');import merge_open_places as m;m.overture_buildings()"
 
       - name: Build web version (aicelliq.com/waddini)
         env:
