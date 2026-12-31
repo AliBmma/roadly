@@ -260,7 +260,20 @@ class LaneDetector {
 
     // Bright, thin marks on each row below the horizon.
     final y0 = (horizonFrac.clamp(0.3, 0.75) * ph).round() + 3;
-    final yBot = (ph * 0.96).round();
+    // Stop above the dashboard: a strong horizontal edge across most of the
+    // picture below the road (otherwise its edge is taken for a kerb).
+    var yBot = (ph * 0.96).round();
+    for (var y = math.max(y0 + 6, (ph * 0.45).round()); y < yBot - 1; y++) {
+      var strong = 0;
+      for (var x = 2; x < pw - 2; x += 2) {
+        if ((g[(y + 1) * pw + x] - g[(y - 1) * pw + x]).abs() > 28) strong++;
+      }
+      if (strong > pw * 0.4) {
+        yBot = y - 2;
+        break;
+      }
+    }
+    if (yBot - y0 < 8) return null;
     final px = <int>[], py = <int>[];
     for (var y = y0; y < yBot; y++) {
       final k = 1 + (3 * (y - y0) / (yBot - y0)).round();

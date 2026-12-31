@@ -1274,7 +1274,7 @@
       for (let x = 2; x < PW - 2; x += 2) {
         if (Math.abs(at(x, y + 1) - at(x, y - 1)) > 28) strong++;
       }
-      if (strong > PW * 0.3) { yBot = y - 2; break; }
+      if (strong > PW * 0.4) { yBot = y - 2; break; }
     }
     if (yBot - y0 < 8) return;
     // 1) Strong mostly-vertical edges below the horizon (kerbs, road edges).

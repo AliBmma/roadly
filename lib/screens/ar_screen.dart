@@ -181,6 +181,8 @@ class _ArScreenState extends State<ArScreen>
   double _fov = 52, _yaw = 0, _height = 1.3;
   // The road nearest the car is hidden by the dashboard: start the path here.
   double _startDist = 9;
+  // The car drives right of the street's centre line: + = right (m).
+  double _side = 1;
 
   // Corrections learned from the lane lines the camera sees.
   final _detector = LaneDetector();
@@ -256,6 +258,8 @@ class _ArScreenState extends State<ArScreen>
         _yaw = p.getDouble('ar.yaw') ?? 0;
         _height = p.getDouble('ar.height') ?? 1.3;
         _startDist = p.getDouble('ar.start') ?? 9;
+        _side = p.getDouble('ar.side') ?? 1;
+        _lateral = _side;
       });
     });
   }
@@ -270,6 +274,7 @@ class _ArScreenState extends State<ArScreen>
 
   /// Heading (radians, clockwise from true north) the back camera points,
   /// tilt-compensated from gravity + magnetic field. Null if unusable.
+  // ignore: unused_element
   double? _compassHeading() {
     if (!_magOk) return null;
     // East = M × Up, North = Up × East (phone axes).
@@ -408,14 +413,16 @@ class _ArScreenState extends State<ArScreen>
           final (_, _, hRoad) = info.at(info.alongNow() + 10);
           final yawTarget =
               _wrap(hRoad - ang - (_psiEst ?? hRoad)) * 180 / math.pi - _yaw;
-          if (yawTarget.abs() < 60) _yawAuto += (yawTarget - _yawAuto) * 0.1;
+          if (yawTarget.abs() < 15) {
+            _yawAuto += (yawTarget.clamp(-12.0, 12.0) - _yawAuto) * 0.05;
+          }
         }
       }
     }
     final l = res.left, r = res.right;
     if (l == null && r == null) {
       if (DateTime.now().difference(_laneSeen).inMilliseconds > 1500) {
-        _lateral *= 0.9;
+        _lateral += (_side - _lateral) * 0.1; // back to the usual lane
       }
       return;
     }
@@ -459,7 +466,7 @@ class _ArScreenState extends State<ArScreen>
     final eTrue = math.atan(py / pose.focal);
     final eGrav = pose.elev - _pitchAuto * math.pi / 180;
     final pitchTarget = (eTrue - eGrav) * 180 / math.pi;
-    _yawAuto += ((yawTarget.clamp(-40.0, 40.0)) - _yawAuto) * 0.08;
+    _yawAuto += ((yawTarget.clamp(-12.0, 12.0)) - _yawAuto) * 0.08;
     _pitchAuto += ((pitchTarget.clamp(-12.0, 12.0)) - _pitchAuto) * 0.08;
   }
 
@@ -586,6 +593,7 @@ class _ArScreenState extends State<ArScreen>
     await p.setDouble('ar.yaw', _yaw);
     await p.setDouble('ar.height', _height);
     await p.setDouble('ar.start', _startDist);
+    await p.setDouble('ar.side', _side);
   }
 
   void _calibrate() {
@@ -642,12 +650,17 @@ class _ArScreenState extends State<ArScreen>
                   (x) => _startDist = x),
               slider(tr('ارتفاع الهاتف', 'Phone height'), _height, 0.8, 2.0,
                   'm', (x) => _height = x),
+              slider(tr('مكان المسار يمين/يسار', 'Path right / left'), _side, -4, 4,
+                  'm', (x) {
+                _lateral += x - _side;
+                _side = x;
+              }),
               TextButton(
                 onPressed: () {
                   set(() {
                     _yawAuto = 0;
                     _pitchAuto = 0;
-                    _lateral = 0;
+                    _lateral = _side;
                   });
                 },
                 child: Text(tr('إعادة الضبط التلقائي', 'Reset auto-correction')),
@@ -697,22 +710,23 @@ class _ArScreenState extends State<ArScreen>
     final (cx, cy, _) = info.at(along);
     final (ax, ay, _) = info.at(along + 12);
     final road = math.atan2(ax - cx, ay - cy);
-    // Where the camera really points (world-locked): compass for the
-    // absolute direction, gyroscope for smooth fast turns. The path then
-    // stays on the street when the phone turns. Without a usable compass
-    // the road direction is the reference.
-    final ref = _compassHeading() ?? road;
-    var heading = ref;
-    if (_gyroOk) {
-      final p = _psiEst ?? ref;
-      final fused = p + _wrap(ref - p) * 0.03;
-      _psiEst = _wrap(fused);
-      heading = _psiEst!;
-    } else {
-      final p = _psiEst ?? ref;
-      _psiEst = _wrap(p + _wrap(ref - p) * 0.15);
-      heading = _psiEst!;
-    }
+    // Where the camera really points. The phone sits in a holder facing the
+    // road, so the direction of the road under the car is the reference;
+    // the gyroscope follows quick changes (turning, bumps) in between.
+    // The compass is NOT trusted while driving: the car's metal bends it by
+    // 20° or more, differently for every direction (seen in a test trip).
+    final (hx, hy, _) = info.at(along + 4);
+    final under = math.atan2(hx - cx, hy - cy);
+    final (tx, ty, _) = info.at(along + 30);
+    final ahead = math.atan2(tx - cx, ty - cy);
+    final turning = _wrap(ahead - under).abs() > 8 * math.pi / 180;
+    final moving = info.speedMs > 1.5;
+    final ref = moving ? under : (_psiEst ?? road);
+    // Learn fast on straight road, slowly in turns (the car lags the route there).
+    final k = !moving ? 0.0 : (turning ? 0.004 : (_gyroOk ? 0.025 : 0.12));
+    final p = _psiEst ?? ref;
+    _psiEst = _wrap(p + _wrap(ref - p) * (_psiEst == null ? 1.0 : k));
+    final heading = _psiEst!;
     final psi = heading + (_yaw + _yawAuto) * math.pi / 180;
     final elev = math.asin((-_gz / g).clamp(-1.0, 1.0)) +
         _pitchAuto * math.pi / 180;
