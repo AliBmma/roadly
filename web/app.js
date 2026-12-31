@@ -84,7 +84,8 @@
     zoom: 15.5,
     pitch: 55,
     language: lang,
-    config: { basemap: { lightPreset: preset(), show3dObjects: true, showPointOfInterestLabels: true } },
+    // Waddini draws its own places (wd-places), so Mapbox's place labels are off.
+    config: { basemap: { lightPreset: preset(), show3dObjects: true, showPointOfInterestLabels: false } },
     attributionControl: true,
   });
 
@@ -117,6 +118,18 @@
     map.addLayer({ id: 'dest', type: 'symbol', source: 'dest', layout: {
       'text-field': ['get', 't'], 'text-size': 15, 'text-anchor': 'bottom', 'text-offset': [0, -1.2], 'text-allow-overlap': true,
     }, paint: { 'text-color': '#fff', 'text-halo-color': 'rgba(14,20,36,.95)', 'text-halo-width': 6, 'text-emissive-strength': 1 } });
+    // Waddini's own places: an icon for the category and the name under it.
+    map.addSource('wd-places', { type: 'geojson', data: EMPTY });
+    map.addLayer({
+      id: 'wd-places', type: 'symbol', source: 'wd-places', slot: 'top', minzoom: 14,
+      layout: {
+        'text-field': ['format', ['get', 'e'], { 'font-scale': 1.35 }, '\n', {}, ['get', 'n'], { 'font-scale': 0.82 }],
+        'text-size': 13, 'text-max-width': 8, 'text-line-height': 1.15, 'text-anchor': 'top',
+        'symbol-sort-key': ['-', 100, ['get', 'r']], 'text-padding': 3,
+      },
+      paint: { 'text-color': '#F2F6FA', 'text-halo-color': 'rgba(10,18,30,.92)', 'text-halo-width': 1.6, 'text-emissive-strength': 1 },
+    });
+    refreshPlacesLayer();
     map.on('click', 'alts', (e) => {
       const i = e.features?.[0]?.properties?.i;
       if (i != null) selectRoute(+i);
@@ -167,6 +180,16 @@
     pressedAt = Date.now();
     $('results').hidden = true;
     try { navigator.vibrate && navigator.vibrate(30); } catch (_) {}
+    // Pressed on one of Waddini's places: drive there.
+    try {
+      const f = point && map.getLayer('wd-places') && map.queryRenderedFeatures(
+        [[point.x - 14, point.y - 14], [point.x + 14, point.y + 14]], { layers: ['wd-places'] })[0];
+      if (f) {
+        const c = f.geometry.coordinates;
+        openPreview({ name: f.properties.n, addr: f.properties.a || '', lng: c[0], lat: c[1] });
+        return;
+      }
+    } catch (_) {}
     // Pressed on a shop or place name of the map: use that place.
     try {
       const f = point && map.queryRenderedFeatures(point, { target: { featuresetId: 'poi', importId: 'basemap' } })[0];
@@ -276,6 +299,7 @@
     try { map.setLanguage(lang); } catch (_) {}
     renderFavs();
     renderCats();
+    refreshPlacesLayer();
   }
 
   // ------------------------------------------------------------------ search
@@ -429,7 +453,7 @@
   function loadGov(slug) {
     if (!slug || loadedGovs.has(slug)) return;
     loadedGovs.add(slug);
-    getJSON(`places/gov-${slug}.json`).then(addPlaces).catch(() => loadedGovs.delete(slug));
+    getJSON(`places/gov-${slug}.json`).then((d) => { addPlaces(d); refreshPlacesLayer(); }).catch(() => loadedGovs.delete(slug));
   }
   // Called on every GPS fix: loads the governorate you are driving in.
   function placesAround(lng, lat) {
@@ -562,6 +586,40 @@
     }
   }
   renderCats();
+
+  // Places in view → the wd-places layer (well-known places first; the map
+  // hides the ones that would overlap).
+  const POI_KIND = /^(amenity|shop|tourism|leisure|office|healthcare|historic|craft|overture|aeroway)=/;
+  let placesTimer = null;
+  function refreshPlacesLayer() {
+    clearTimeout(placesTimer);
+    placesTimer = setTimeout(() => {
+      const src = map.getSource && map.getSource('wd-places');
+      if (!src) return;
+      if (map.getZoom() < 14 || mode === 'nav') { src.setData(EMPTY); return; }
+      const b = map.getBounds();
+      const w = b.getWest(), e = b.getEast(), so = b.getSouth(), n = b.getNorth();
+      const dx = (e - w) * 0.15, dy = (n - so) * 0.15;
+      const hits = [];
+      for (const p of places) {
+        if (p.lng < w - dx || p.lng > e + dx || p.lat < so - dy || p.lat > n + dy) continue;
+        if (!p.cat && !POI_KIND.test(p.kind)) continue;
+        hits.push(p);
+      }
+      hits.sort((a, c) => (c.rank || 0) - (a.rank || 0));
+      src.setData({ type: 'FeatureCollection', features: hits.slice(0, 2500).map((p) => ({
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: [p.lng, p.lat] },
+        properties: {
+          n: lang === 'ar' ? p.ar || p.en : p.en || p.ar,
+          e: (CAT_BY_ID.get(p.cat) || {}).icon || '📍',
+          a: [...new Set([KIND_LABEL[p.kind.split('=').pop()] || '', p.area].filter(Boolean))].join(' · '),
+          r: p.rank || 0,
+        },
+      })) });
+    }, 120);
+  }
+  map.on('moveend', refreshPlacesLayer);
 
   function runSearch(words, near, limit, fuzzy, nearest) {
     const needed = words.length <= 1 ? 1 : Math.ceil(words.length * 0.6);

@@ -331,6 +331,24 @@ class LocalPlaces {
           '${p.nameAr}|${p.nameEn}|${p.location.lat.toStringAsFixed(3)}|${p.location.lng.toStringAsFixed(3)}'));
   }
 
+  static final _poiKind = RegExp(
+      r'^(amenity|shop|tourism|leisure|office|healthcare|historic|craft|overture|aeroway)=');
+
+  /// Shops, restaurants and other points of interest inside a box, best known
+  /// first, for drawing on the map.
+  static List<LocalPlace> inBox(double south, double west, double north, double east,
+      {int limit = 1500}) {
+    final out = <LocalPlace>[];
+    for (final p in _all) {
+      final l = p.location;
+      if (l.lat < south || l.lat > north || l.lng < west || l.lng > east) continue;
+      if (p.category.isEmpty && !_poiKind.hasMatch(p.kind)) continue;
+      out.add(p);
+    }
+    out.sort((a, b) => b.rank.compareTo(a.rank));
+    return out.length > limit ? out.sublist(0, limit) : out;
+  }
+
   /// Nearest places of one category (restaurants, cafés…), closest first.
   static Future<List<LocalPlace>> nearestOf(String category, LatLng near, {int limit = 40}) async {
     await load();

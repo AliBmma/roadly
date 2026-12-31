@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:io' show Platform;
@@ -128,6 +129,7 @@ class _MapScreenState extends State<MapScreen> {
     _posSub?.cancel();
     _fasterRouteTimer?.cancel();
     _confirmTimer?.cancel();
+    _placesTimer?.cancel();
     _reports.removeListener(_drawReports);
     AppSettings.changes.removeListener(_onSettingsChanged);
     _reports.dispose();
@@ -642,7 +644,8 @@ class _MapScreenState extends State<MapScreen> {
       'show3dObjects': AppSettings.buildings3d,
       // Our own taller buildings replace Standard's (landmarks/trees stay).
       'show3dBuildings': false,
-      'showPointOfInterestLabels': AppSettings.poiLabels,
+      // Waddini draws its own places (see _applyPlacesLayer).
+      'showPointOfInterestLabels': false,
       'showTransitLabels': !nav, // cleaner view while driving
     };
     for (final e in config.entries) {
@@ -654,6 +657,118 @@ class _MapScreenState extends State<MapScreen> {
     }
     await _applyBuildings(style, preset);
     await _applyTraffic(style);
+    await _applyPlacesLayer(style);
+  }
+
+  static const _placesSrc = 'waddini-places-src';
+  static const _placesLayer = 'waddini-places';
+  Timer? _placesTimer;
+
+  /// Waddini's own places on the map: category icon and name.
+  Future<void> _applyPlacesLayer(StyleManager style) async {
+    try {
+      if (!await style.styleSourceExists(_placesSrc)) {
+        await style.addSource(GeoJsonSource(
+            id: _placesSrc, data: '{"type":"FeatureCollection","features":[]}'));
+      }
+      if (!await style.styleLayerExists(_placesLayer)) {
+        await style.addLayer(SymbolLayer(
+          id: _placesLayer,
+          sourceId: _placesSrc,
+          slot: 'top',
+          minZoom: 14,
+          textFieldExpression: [
+            'format',
+            ['get', 'e'], {'font-scale': 1.35},
+            '\n', {},
+            ['get', 'n'], {'font-scale': 0.82},
+          ],
+          textSize: 13,
+          textMaxWidth: 8,
+          textLineHeight: 1.15,
+          textAnchor: TextAnchor.TOP,
+          textPadding: 3,
+          symbolSortKeyExpression: ['-', 100, ['get', 'r']],
+          textColor: 0xFFF2F6FA,
+          textHaloColor: 0xEB0A121E,
+          textHaloWidth: 1.6,
+          textEmissiveStrength: 1,
+        ));
+      }
+      await style.setStyleLayerProperty(
+          _placesLayer, 'visibility', AppSettings.poiLabels ? 'visible' : 'none');
+    } catch (e) {
+      debugPrint('places layer: $e');
+    }
+    _refreshPlaces();
+  }
+
+  /// Fills the places layer with what is around the map centre.
+  void _refreshPlaces() {
+    _placesTimer?.cancel();
+    _placesTimer = Timer(const Duration(milliseconds: 250), () async {
+      final map = _map;
+      if (map == null || !mounted) return;
+      try {
+        final cam = await map.getCameraState();
+        final z = cam.zoom;
+        List<LocalPlace> hits = const [];
+        if (z >= 14 && _mode != _Mode.navigating && AppSettings.poiLabels) {
+          final c = cam.center.coordinates;
+          final lat = c.lat.toDouble(), lng = c.lng.toDouble();
+          // Roughly the visible area (wider when the map is tilted).
+          final km = 40075 / math.pow(2, z) * (cam.pitch > 30 ? 3.0 : 2.0);
+          final dLat = km / 111.0;
+          final dLng = km / (111.0 * math.cos(lat * math.pi / 180));
+          hits = LocalPlaces.inBox(lat - dLat, lng - dLng, lat + dLat, lng + dLng);
+        }
+        final features = [
+          for (final p in hits)
+            {
+              'type': 'Feature',
+              'geometry': {
+                'type': 'Point',
+                'coordinates': [p.location.lng, p.location.lat],
+              },
+              'properties': {
+                'n': p.displayName,
+                'e': categoryById(p.category)?.emoji ?? '📍',
+                'r': p.rank,
+              },
+            },
+        ];
+        await map.style.setStyleSourceProperty(_placesSrc, 'data',
+            jsonEncode({'type': 'FeatureCollection', 'features': features}));
+      } catch (e) {
+        debugPrint('places refresh: $e');
+      }
+    });
+  }
+
+  /// A long press on one of Waddini's places on the map.
+  Future<Place?> _placeAt(ScreenCoordinate p) async {
+    final map = _map;
+    if (map == null) return null;
+    try {
+      final hits = await map.queryRenderedFeatures(
+        RenderedQueryGeometry.fromScreenBox(ScreenBox(
+            min: ScreenCoordinate(x: p.x - 16, y: p.y - 16),
+            max: ScreenCoordinate(x: p.x + 16, y: p.y + 16))),
+        RenderedQueryOptions(layerIds: [_placesLayer]),
+      );
+      for (final h in hits) {
+        final f = h?.queriedFeature.feature;
+        if (f == null) continue;
+        final props = (f['properties'] as Map?) ?? const {};
+        final coords = ((f['geometry'] as Map?)?['coordinates'] as List?) ?? const [];
+        if (coords.length < 2) continue;
+        return Place('${props['n'] ?? tr('مكان', 'Place')}', '',
+            LatLng((coords[1] as num).toDouble(), (coords[0] as num).toDouble()));
+      }
+    } catch (e) {
+      debugPrint('placeAt: $e');
+    }
+    return null;
   }
 
   /// 3D buildings from Mapbox Streets, with heights scaled up for a more
@@ -823,6 +938,11 @@ class _MapScreenState extends State<MapScreen> {
 
   Future<void> _onLongTap(MapContentGestureContext ctx) async {
     if (_mode == _Mode.navigating) return;
+    final named = await _placeAt(ctx.touchPosition);
+    if (named != null) {
+      await _previewRoutesTo(named);
+      return;
+    }
     final c = ctx.point.coordinates;
     final at = LatLng(c.lat.toDouble(), c.lng.toDouble());
     final place = await _search.reverse(at) ??
@@ -1705,6 +1825,7 @@ class _MapScreenState extends State<MapScreen> {
             onStyleLoadedListener: _onStyleLoaded,
             onLongTapListener: _onLongTap,
             onScrollListener: _onScroll,
+            onMapIdleListener: (_) => _refreshPlaces(),
             onCameraChangeListener: _onCameraChanged,
           ),
 
