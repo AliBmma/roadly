@@ -1142,6 +1142,8 @@
     h: +(localStorage.getItem('ar.h') || 1.3),
     // the road nearest the car is hidden by the dashboard: start the path here
     start: +(localStorage.getItem('ar.start') || 9),
+    // the car drives in a lane right of the street's centre line: + = right (m)
+    side: +(localStorage.getItem('ar.side') ?? 1),
   };
   let arOn = false, arStream = null, tilt = { beta: 90, gamma: 0, ok: false };
   // World-locked camera direction (compass), so the path stays on the street
@@ -1186,7 +1188,7 @@
       toast(tr('تعذّر فتح الكاميرا. اسمح للموقع باستخدام الكاميرا.', 'Could not open the camera. Allow camera access.'), 5000);
       return;
     }
-    $('cYaw').value = cal.yaw; $('cFov').value = cal.fov; $('cH').value = cal.h; $('cStart').value = cal.start;
+    $('cYaw').value = cal.yaw; $('cFov').value = cal.fov; $('cH').value = cal.h; $('cStart').value = cal.start; $('cSide').value = cal.side;
     $('ar').hidden = false;
     vis.lat = 0; vis.yaw = 0; headOffset = null; camHeading = null;
     arOn = true;
@@ -1213,7 +1215,7 @@
     navUpdate();
   };
   $('arCal').onclick = () => ($('arCalPanel').hidden = !$('arCalPanel').hidden);
-  for (const [id, k] of [['cYaw', 'yaw'], ['cFov', 'fov'], ['cH', 'h'], ['cStart', 'start']]) {
+  for (const [id, k] of [['cYaw', 'yaw'], ['cFov', 'fov'], ['cH', 'h'], ['cStart', 'start'], ['cSide', 'side']]) {
     $(id).oninput = () => { cal[k] = +$(id).value; localStorage.setItem('ar.' + k, cal[k]); };
   }
 
@@ -1261,7 +1263,20 @@
     const toS = (x, y) => [(x * W) / PW, (y * H) / PH];
     const hz = H / 2 + P.focal * Math.tan(P.elev);
     const y0 = Math.max(Math.round(PH * 0.3), Math.min(Math.round(PH * 0.8), Math.round((hz / H) * PH) + 3));
-    const yBot = Math.round(PH * 0.96);
+    // The road closer than ~6 m is hidden by the bonnet/dashboard: look only
+    // above that row, and above the dashboard's edge if one is seen.
+    const yNear = H / 2 + P.focal * Math.tan(Math.atan(cal.h / 6) + P.elev);
+    let yBot = Math.round(PH * 0.96);
+    if (yNear > 0 && yNear < H) yBot = Math.min(yBot, Math.round((yNear / H) * PH));
+    for (let y = Math.max(y0 + 6, Math.round(PH * 0.45)); y < yBot; y++) {
+      // A dashboard edge: a strong horizontal edge across most of the width.
+      let strong = 0;
+      for (let x = 2; x < PW - 2; x += 2) {
+        if (Math.abs(at(x, y + 1) - at(x, y - 1)) > 28) strong++;
+      }
+      if (strong > PW * 0.3) { yBot = y - 2; break; }
+    }
+    if (yBot - y0 < 8) return;
     // 1) Strong mostly-vertical edges below the horizon (kerbs, road edges).
     const mags = [], pts = [];
     for (let y = Math.max(1, y0); y < yBot; y++) for (let x = 1; x < PW - 1; x++) {
@@ -1414,12 +1429,12 @@
     const ribbon = (() => {
       const [p0, hd] = headAt(along + 9);
       const nx = Math.cos(hd), ny = -Math.sin(hd);
-      return proj(p0[0] + nx * vis.lat, p0[1] + ny * vis.lat, 0);
+      return proj(p0[0] + nx * (vis.lat + cal.side), p0[1] + ny * (vis.lat + cal.side), 0);
     })();
     detectRoad(W, H, { ground, elev, focal, psiRaw, ribbon, roadHd: (() => { const [, h1] = headAt(along + 10); return h1; })() });
     // Keep the path on the street the camera sees (fades back to the route
     // before the turn so the turn sign stays at the real junction).
-    const shift = (a) => { const d = a - along; return d < 80 ? vis.lat : vis.lat * Math.max(0, 1 - (d - 80) / 70); };
+    const shift = (a) => { const d = a - along; return cal.side + (d < 80 ? vis.lat : vis.lat * Math.max(0, 1 - (d - 80) / 70)); };
     // Detected road edges
     if (vis.edges.length && performance.now() - vis.seen < 900) {
       g.strokeStyle = 'rgba(46,204,113,.9)'; g.lineWidth = 4; g.lineCap = 'round';
@@ -1461,7 +1476,10 @@
     }
     // Turn sign above the real junction
     if (fix.manAlong && fix.manAlong - along > 3 && fix.manAlong - along < 300) {
-      const m = local(pointAlong(n, fix.manAlong));
+      // Same side shift as the path, so the sign stands over your lane.
+      const [m0, mh] = headAt(fix.manAlong - 2);
+      const sh = shift(fix.manAlong);
+      const m = [m0[0] + Math.cos(mh) * sh, m0[1] - Math.sin(mh) * sh];
       const top = proj(m[0], m[1], 3.2), base = proj(m[0], m[1], 0);
       if (top) {
         const sz = Math.max(46, Math.min(130, 1600 / Math.max(5, fix.manAlong - along)));
