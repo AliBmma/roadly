@@ -148,9 +148,17 @@ class GovernorateInfo {
   final String slug, nameAr, nameEn;
   final int count, bytes;
   final List<List<List<double>>> rings; // outline, [lng, lat] points
-  const GovernorateInfo(this.slug, this.nameAr, this.nameEn, this.count, this.bytes, this.rings);
+  final List<double>? bbox; // west, south, east, north
+  const GovernorateInfo(this.slug, this.nameAr, this.nameEn, this.count, this.bytes, this.rings,
+      [this.bbox]);
 
   bool contains(LatLng p) {
+    if (rings.isEmpty) {
+      // No outline: fall back to the box around the governorate.
+      final b = bbox;
+      return b != null && b.length == 4 &&
+          p.lng >= b[0] && p.lat >= b[1] && p.lng <= b[2] && p.lat <= b[3];
+    }
     var inside = false;
     for (final ring in rings) {
       for (var i = 0, j = ring.length - 1; i < ring.length; j = i++) {
@@ -187,7 +195,8 @@ List<GovernorateInfo> _parseGovs(String raw) {
     }
     out.add(GovernorateInfo(m['slug'] as String, (m['ar'] ?? '') as String,
         (m['en'] ?? '') as String, (m['count'] as num?)?.toInt() ?? 0,
-        (m['bytes'] as num?)?.toInt() ?? 0, rings));
+        (m['bytes'] as num?)?.toInt() ?? 0, rings,
+        (m['bbox'] as List?)?.map((v) => (v as num).toDouble()).toList()));
   }
   return out;
 }

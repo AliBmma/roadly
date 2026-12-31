@@ -49,7 +49,7 @@ jobs:
           gh release download places -p gov-baghdad.json -p national.json -p governorates.json -D /tmp/pl --clobber
           cp /tmp/pl/gov-baghdad.json assets/places/baghdad.json
           cp /tmp/pl/national.json assets/places/national.json
-          python3 -c "import json;d=json.load(open('/tmp/pl/governorates.json'));[g.pop('outline',None) for g in d['governorates']];json.dump(d,open('assets/places/governorates.json','w'),ensure_ascii=False)"
+          cp /tmp/pl/governorates.json assets/places/governorates.json  # with outlines: finds the governorate you are in
           ls -la assets/places
 
       - name: Download Baghdad places from OpenStreetMap (fallback)
