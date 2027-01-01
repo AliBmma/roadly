@@ -1203,7 +1203,12 @@
     arStream?.getTracks().forEach((t) => t.stop());
     arStream = null;
   }
-  $('arBtn').onclick = openAr;
+  // AR on the website is locked while it is being improved (the app has it).
+  const AR_LOCKED = true;
+  $('arBtn').onclick = AR_LOCKED
+    ? () => toast(tr('🔒 الواقع المعزز قيد التطوير على الموقع. جرّبه في تطبيق ودّيني.',
+        '🔒 AR is under development on the web. Try it in the Waddini app.'), 4000)
+    : openAr;
   $('arClose').onclick = () => {
     closeAr();
     // Back to the tilted 3D trip view, following the car.

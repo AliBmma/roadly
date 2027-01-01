@@ -172,3 +172,11 @@ body.navigating .mapboxgl-ctrl-bottom-left, body.navigating .mapboxgl-ctrl-botto
 
 /* Long press on the map picks a place: no iPhone text/copy menu there. */
 #map, #map * { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+
+/* AR locked while in development */
+.sq.locked { position: relative; opacity: .72; }
+.sq.locked > span { filter: grayscale(1); }
+.sq .lock { position: absolute; top: -6px; inset-inline-end: -6px; font-size: 14px; font-style: normal;
+  background: #fff; border-radius: 50%; width: 22px; height: 22px; line-height: 22px; text-align: center;
+  box-shadow: 0 1px 4px rgba(0,0,0,.3); }
+.sq .dev { display: block; font-style: normal; font-size: 9px; font-weight: 800; color: #FFC857; line-height: 1.1; margin-top: 1px; }
