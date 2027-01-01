@@ -453,9 +453,9 @@ class _PlacesDownloadsPageState extends State<PlacesDownloadsPage> {
                 Padding(
                   padding: const EdgeInsets.all(16),
                   child: Text(tr(
-                      'البيانات من OpenStreetMap و Overture Maps و GeoNames و Wikidata، وأماكن من دهليز. '
+                      'البيانات من OpenStreetMap و Overture Maps و GeoNames و Wikidata ومصادر أخرى. '
                           'المحافظة التي تكون فيها تُنزَّل تلقائياً.',
-                      'Data from OpenStreetMap, Overture Maps, GeoNames and Wikidata, plus places from Dahliz. '
+                      'Data from OpenStreetMap, Overture Maps, GeoNames, Wikidata and other sources. '
                           'The governorate you are in downloads automatically.')),
                 ),
                 for (final g in govs)
