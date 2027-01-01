@@ -100,7 +100,8 @@ class _SearchPageState extends State<SearchPage> {
   void _onChanged(String q) {
     if (_category != null) setState(() => _category = null);
     _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 350), () => _run(q));
+    // Search once typing stops, not on every letter (keeps typing smooth).
+    _debounce = Timer(const Duration(milliseconds: 700), () => _run(q));
   }
 
   Future<void> _run(String q) async {
@@ -151,7 +152,10 @@ class _SearchPageState extends State<SearchPage> {
           autofocus: true,
           textInputAction: TextInputAction.search,
           onChanged: _onChanged,
-          onSubmitted: _run,
+          onSubmitted: (q) {
+            _debounce?.cancel();
+            _run(q);
+          },
           decoration: InputDecoration(
             hintText: tr('إلى أين؟ ابحث عن مكان أو شارع', 'Where to? Search a place or street'),
             border: InputBorder.none,

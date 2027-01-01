@@ -387,8 +387,14 @@
   // Every distinct word in the index is scored once per typed word, so a
   // search stays fast even with typo tolerance over ~65k places.
   const vocab = [], vocabLoose = [];
+  const scoreCache = new Map(); // word → scores, reused while you keep typing
   function scoresFor(w, fuzzy) {
+    const ck = (fuzzy ? 'f:' : 'e:') + w + ':' + vocab.length;
+    const hit = scoreCache.get(ck);
+    if (hit) return hit;
+    if (scoreCache.size > 60) scoreCache.clear();
     const m = new Map();
+    scoreCache.set(ck, m);
     const maxT = w.length >= 7 ? 2 : w.length >= 4 ? 1 : 0;
     const lw = loose(w);
     for (let i = 0; i < vocab.length; i++) { const v = tokScore(w, vocab[i], vocabLoose[i], lw, maxT, fuzzy); if (v) m.set(vocab[i], v); }
@@ -702,12 +708,28 @@
     } catch (_) { return []; }
   }
   let searchSeq = 0;
-  $('q').addEventListener('input', () => {
+  // Search once you stop typing (or press Enter), not on every letter: the
+  // search over ~100k places would otherwise make typing lag.
+  let composing = false;
+  $('q').addEventListener('compositionstart', () => { composing = true; });
+  $('q').addEventListener('compositionend', () => { composing = false; scheduleSearch(); });
+  $('q').addEventListener('input', () => { if (!composing) scheduleSearch(); });
+  $('q').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); clearTimeout($('q')._t); searchNow($('q').value.trim()); }
+  });
+  let lastQuery = '';
+  function scheduleSearch() {
     const q = $('q').value.trim();
     clearTimeout($('q')._t);
-    if (!q) { $('results').hidden = true; return; }
+    if (!q) { lastQuery = ''; $('results').hidden = true; return; }
     if (activeCat) { activeCat = ''; renderCats(); }
-    $('q')._t = setTimeout(async () => {
+    if (q.length < 2) return;
+    $('q')._t = setTimeout(() => searchNow(q), 700);
+  }
+  async function searchNow(q) {
+    if (!q || q === lastQuery) return;
+    lastQuery = q;
+    {
       const seq = ++searchSeq;
       const remoteP = mapboxSearch(q); // ask Mapbox while the local index is searched
       const local = localSearch(q);
@@ -716,8 +738,8 @@
       if (seq !== searchSeq) return;
       const seen = new Set(local.map((r) => r.lat.toFixed(4) + r.lng.toFixed(4)));
       showResults([...local, ...remote.filter((r) => !seen.has(r.lat.toFixed(4) + r.lng.toFixed(4)))].slice(0, 10));
-    }, 250);
-  });
+    }
+  }
   function showResults(list, empty) {
     const box = $('results');
     box.innerHTML = '';
