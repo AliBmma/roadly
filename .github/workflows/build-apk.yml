@@ -85,19 +85,36 @@ jobs:
           flutter pub get
           dart run flutter_launcher_icons -f tool/icons_android.yaml || echo "::warning::app icon step failed"
 
+      - name: Signing key (same key every build, so new versions install as updates)
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_B64" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            echo "$ANDROID_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/waddini.jks"
+            echo "WADDINI_KEYSTORE=$RUNNER_TEMP/waddini.jks" >> "$GITHUB_ENV"
+            echo "::add-mask::$ANDROID_KEY_PASSWORD"
+            echo "WADDINI_KEY_PASSWORD=$ANDROID_KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "Signing with the Waddini release key"
+          else
+            echo "::warning::No ANDROID_KEYSTORE_B64 secret: signed with a temporary key, so phones must uninstall before installing"
+          fi
+
       - name: Build release APK
         env:
           MAPBOX_TOKEN: ${{ secrets.MAPBOX_TOKEN }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
-          flutter build apk --release \
+          # Version goes up with every build (Android refuses older numbers).
+          VER="--build-name=1.0.${{ github.run_number }} --build-number=${{ github.run_number }}"
+          flutter build apk --release $VER \
             --dart-define=MAPBOX_TOKEN="$MAPBOX_TOKEN" \
             --dart-define=SUPABASE_URL="$SUPABASE_URL" \
             --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
           cp build/app/outputs/flutter-apk/app-release.apk waddini.apk
           # Smaller APK for modern phones (64-bit ARM only).
-          flutter build apk --release --split-per-abi --target-platform android-arm64 \
+          flutter build apk --release --split-per-abi --target-platform android-arm64 $VER \
             --dart-define=MAPBOX_TOKEN="$MAPBOX_TOKEN" \
             --dart-define=SUPABASE_URL="$SUPABASE_URL" \
             --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"

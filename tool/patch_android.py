@@ -104,6 +104,33 @@ dependencies {
     }
 }
 """
+    if name.endswith(".kts") and "waddiniRelease" not in t:
+        # Sign every release with the same permanent key (from the GitHub
+        # secrets), so a new APK installs as an update over the old one.
+        # Without the key the build falls back to the debug key as before.
+        t = t.replace(
+            "    buildTypes {",
+            "    signingConfigs {\n"
+            "        create(\"waddiniRelease\") {\n"
+            "            val ks = System.getenv(\"WADDINI_KEYSTORE\")\n"
+            "            if (ks != null && file(ks).exists()) {\n"
+            "                storeFile = file(ks)\n"
+            "                storePassword = System.getenv(\"WADDINI_KEY_PASSWORD\")\n"
+            "                keyAlias = \"waddini\"\n"
+            "                keyPassword = System.getenv(\"WADDINI_KEY_PASSWORD\")\n"
+            "            }\n"
+            "        }\n"
+            "    }\n\n"
+            "    buildTypes {",
+            1,
+        )
+        t = re.sub(
+            r'signingConfig\s*=\s*signingConfigs\.getByName\("debug"\)',
+            'signingConfig = if (System.getenv("WADDINI_KEYSTORE") != null) '
+            'signingConfigs.getByName("waddiniRelease") else signingConfigs.getByName("debug")',
+            t,
+            count=1,
+        )
     g.write_text(t)
 
 print("Android project patched for Taiz")
