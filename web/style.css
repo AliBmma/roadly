@@ -23,6 +23,7 @@ button { font: inherit; cursor: pointer; border: 0; }
 #splash .latin { top: calc(44% + 19vw + 34px); color: #8FB8FF; letter-spacing: 9px; font: 600 17px system-ui, -apple-system, "Segoe UI", sans-serif;
   animation: wFade 1s ease-out 4.8s forwards; }
 #splash .tag { top: calc(44% + 19vw + 64px); margin: 0; color: #C9D4E8; font: 600 17px system-ui, sans-serif; animation: wFade 1s ease-out 5.05s forwards; }
+#splash .by .author { display: block; margin-top: 6px; letter-spacing: 1px; font: 500 11px system-ui, sans-serif; color: #5F6B86; }
 #splash .by { bottom: max(26px, env(safe-area-inset-bottom)); color: #7F8BA6; letter-spacing: 3px; font: 600 12px system-ui, sans-serif; animation: wFade 1s ease-out 5.05s forwards; }
 @keyframes wFade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 

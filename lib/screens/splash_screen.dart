@@ -122,13 +122,26 @@ class _SplashScreenState extends State<SplashScreen>
                     child: SafeArea(
                       child: Opacity(
                         opacity: _fade(t, 5.05),
-                        child: const Text('Ai Cell',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                                color: Color(0xFF7F8BA6),
-                                fontSize: 12,
-                                letterSpacing: 3,
-                                fontWeight: FontWeight.w600)),
+                        child: const Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text('Ai Cell',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                    color: Color(0xFF7F8BA6),
+                                    fontSize: 12,
+                                    letterSpacing: 3,
+                                    fontWeight: FontWeight.w600)),
+                            SizedBox(height: 6),
+                            Text('By Ali Basil',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                    color: Color(0xFF5F6B86),
+                                    fontSize: 11,
+                                    letterSpacing: 1,
+                                    fontWeight: FontWeight.w500)),
+                          ],
+                        ),
                       ),
                     ),
                   ),

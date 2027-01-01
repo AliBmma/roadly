@@ -359,7 +359,7 @@
     if (w.endsWith('h') && !/(kh|sh|gh)$/.test(w)) w = w.slice(0, -1);
     return collapse(w.replace(/[aeiouwy]/g, ''));
   };
-  function dist(a, b, max) {
+  function editDist(a, b, max) {
     if (Math.abs(a.length - b.length) > max) return max + 1;
     let prev = Array.from({ length: b.length + 1 }, (_, i) => i), cur = new Array(b.length + 1);
     for (let i = 1; i <= a.length; i++) {
@@ -382,7 +382,7 @@
     if (lt === lw) return 6; // sound-alike letters (ظ/ض, ق/ك …)
     if (!maxT) return 0;
     const pre = lt.length > lw.length + 1 ? lt.slice(0, lw.length) : lt;
-    return Math.abs(pre.length - lw.length) <= maxT && dist(lw, pre, maxT) <= maxT ? 4 : 0;
+    return Math.abs(pre.length - lw.length) <= maxT && editDist(lw, pre, maxT) <= maxT ? 4 : 0;
   }
   // Every distinct word in the index is scored once per typed word, so a
   // search stays fast even with typo tolerance over ~65k places.
@@ -636,7 +636,7 @@
           if (lm[wi]) s = best(lm[wi], p.lt) * 0.8;
           if (s > 0) { // closer spelling with vowels → small extra
             const vc = vowOk[wi] || (vowOk[wi] = new Map()), v = latVow(w);
-            const near1 = (t) => { let r = vc.get(t); if (r === undefined) { r = !isLatin(t) && dist(v, arVow(t), 2) <= 1; vc.set(t, r); } return r; };
+            const near1 = (t) => { let r = vc.get(t); if (r === undefined) { r = !isLatin(t) && editDist(v, arVow(t), 2) <= 1; vc.set(t, r); } return r; };
             if (p.n.some(near1)) s += 2;
           }
         }
