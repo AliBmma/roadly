@@ -178,7 +178,8 @@ class _ArScreenState extends State<ArScreen>
   late final Ticker _ticker;
 
   // Calibration (saved).
-  double _fov = 52, _yaw = 0, _height = 1.3;
+  // Lens angle along the picture's LONG side (most phone main cameras ≈ 66°).
+  double _fov = 66, _yaw = 0, _height = 1.3;
   // The road nearest the car is hidden by the dashboard: start the path here.
   double _startDist = 9;
   // The car drives right of the street's centre line: + = right (m).
@@ -254,7 +255,7 @@ class _ArScreenState extends State<ArScreen>
     SharedPreferences.getInstance().then((p) {
       if (!mounted) return;
       setState(() {
-        _fov = p.getDouble('ar.fov') ?? 52;
+        _fov = p.getDouble('ar.lens') ?? 66;
         _yaw = p.getDouble('ar.yaw') ?? 0;
         _height = p.getDouble('ar.height') ?? 1.3;
         _startDist = p.getDouble('ar.start') ?? 9;
@@ -589,7 +590,7 @@ class _ArScreenState extends State<ArScreen>
 
   Future<void> _saveCalib() async {
     final p = await SharedPreferences.getInstance();
-    await p.setDouble('ar.fov', _fov);
+    await p.setDouble('ar.lens', _fov);
     await p.setDouble('ar.yaw', _yaw);
     await p.setDouble('ar.height', _height);
     await p.setDouble('ar.start', _startDist);
@@ -644,7 +645,7 @@ class _ArScreenState extends State<ArScreen>
               ),
               slider(tr('اتجاه يمين/يسار', 'Left / right'), _yaw, -20, 20, '°',
                   (x) => _yaw = x),
-              slider(tr('زاوية العدسة', 'Lens width'), _fov, 35, 80, '°',
+              slider(tr('زاوية العدسة', 'Lens angle'), _fov, 50, 90, '°',
                   (x) => _fov = x),
               slider(tr('بداية الخط', 'Path starts'), _startDist, 3, 20, 'm',
                   (x) => _startDist = x),
@@ -731,7 +732,16 @@ class _ArScreenState extends State<ArScreen>
     final elev = math.asin((-_gz / g).clamp(-1.0, 1.0)) +
         _pitchAuto * math.pi / 180;
     final roll = math.atan2(_gx, _gy);
-    final focal = (size.width / 2) / math.tan(_fov * math.pi / 360);
+    // The camera picture is zoomed to fill the tall screen (cover), so the
+    // screen shows much less width than the lens sees. Work out the focal
+    // length from the picture's long side as actually shown on screen
+    // (before: 52° across the screen width, ~1.7× too wide → the path was
+    // drawn small and "floating" near the horizon instead of on the road).
+    final cam = _cam;
+    final ph = (cam?.value.previewSize?.width ?? 1920).toDouble();
+    final pw = (cam?.value.previewSize?.height ?? 1080).toDouble();
+    final scale = math.max(size.width / pw, size.height / ph);
+    final focal = (ph * scale / 2) / math.tan(_fov * math.pi / 360);
     return _Pose(cx, cy, _height, psi, elev, roll, size.width, size.height, focal);
   }
 
